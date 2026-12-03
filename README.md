@@ -439,7 +439,7 @@ Measured on the six problems of the paper (user guide, section 6):
   within ten minutes; `B1` was at most 1.7% wider, and 13% narrower on
   Lorenz to `H = 5` at `ε = 1`.
 - The example files keep the settings of the paper's experiments
-  (`method=0 stepB=0 order=20`), which are also the ones `make table2` uses.
+  (`method=2 stepB=0 order=20`), which are also the ones `make table2` uses.
 
 The user guide (section 6) has the measurements behind this advice.
 
