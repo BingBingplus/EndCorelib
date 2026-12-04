@@ -1,25 +1,25 @@
 $ make check
-mode=EndCover, method=0 (tube), stepB=2 (lohnerHO+lognorm), order=20
-ok    Eg1 Volterra  H=4  eps=1.0            (1.43, 0.19) +- (0.48, 0.07)  #(C)=2
-ok    Eg2 VanDerPol H=1  eps=1.0            (-2.14, 0.57) +- (0.27, 0.22)  #(C)=1
-ok    Eg3 Quadratic H=1  eps=0.1            (0.28, -0.58) +- (0.15, 0.15)  #(C)=16
-ok    Eg4 FitzHugh  H=1  eps=0.1            (1.76, 0.17) +- (0.08, 0.10)  #(C)=8
+mode=EndCover, method=0 (tube), order=20
+ok    Eg1 Volterra  H=4  eps=1.0            (1.47, 0.19) +- (0.36, 0.05)  #(C)=4
+ok    Eg2 VanDerPol H=1  eps=1.0            (-2.14, 0.57) +- (0.27, 0.24)  #(C)=1
+ok    Eg3 Quadratic H=1  eps=0.1            (0.28, -0.58) +- (0.15, 0.15)  #(C)=32
+ok    Eg4 FitzHugh  H=1  eps=0.1            (1.76, 0.17) +- (0.08, 0.10)  #(C)=20
 ok    Eg5 Lorenz    H=1  eps=1.0            (-6.95, 3.00, 35.14) +- (0.03, 0.01, 0.04)  #(C)=1
-ok    Eg6 Roessler  H=1  eps=1.0            (-1.74, 1.86, 0.03) +- (0.15, 0.18, 0.00)  #(C)=1
+ok    Eg6 Roessler  H=1  eps=1.0            (-1.74, 1.86, 0.03) +- (0.16, 0.18, 0.00)  #(C)=1
 
-method=2 (Split only), stepB=0
-ok    Eg1 Volterra  H=4  eps=1.0            (1.35, 0.18) +- (0.50, 0.08)  #(C)=3
+method=2 (Split only)
+ok    Eg1 Volterra  H=4  eps=1.0            (1.38, 0.18) +- (0.46, 0.06)  #(C)=3
 ok    Eg1 Volterra  H=4  eps=0.1            (1.46, 0.19) +- (0.26, 0.03)  #(C)=56
-ok    Eg2 VanDerPol H=1  eps=1.0            (-2.14, 0.57) +- (0.29, 0.29)  #(C)=1
+ok    Eg2 VanDerPol H=1  eps=1.0            (-2.14, 0.57) +- (0.27, 0.24)  #(C)=1
 ok    Eg3 Quadratic H=1  eps=0.1            (0.28, -0.58) +- (0.15, 0.15)  #(C)=16
 ok    Eg5 Lorenz    H=1  eps=1.0            (-6.95, 3.00, 35.14) +- (0.03, 0.01, 0.04)  #(C)=1
 ok    Eg6 Roessler  H=1  eps=1.0            (-1.74, 1.86, 0.03) +- (0.16, 0.18, 0.00)  #(C)=1
 
-the other refinement strategies, StepB variants and tube degrees
-ok    Eg2 H=1 eps=0.5  method=1             (-2.13, 0.58) +- (0.21, 0.10)  #(C)=2
-ok    Eg2 H=1 eps=0.5  stepB=0              (-2.12, 0.59) +- (0.21, 0.10)  #(C)=2
-ok    Eg2 H=1 eps=0.5  stepB=3              (-2.13, 0.58) +- (0.21, 0.10)  #(C)=2
-ok    Eg2 H=1 eps=0.5  tubedegree=1         (-2.13, 0.58) +- (0.21, 0.10)  #(C)=2
+the other refinement strategy, the tube degree and the order
+ok    Eg2 H=2 eps=0.5  method=0             (-1.45, 0.85) +- (0.35, 0.27)  #(C)=10
+ok    Eg2 H=2 eps=0.5  method=1             (-1.45, 0.85) +- (0.35, 0.27)  #(C)=10
+ok    Eg2 H=2 eps=0.5  tubedegree=1         (-1.45, 0.85) +- (0.35, 0.27)  #(C)=10
+ok    Eg2 H=2 eps=0.5  order=15             (-1.44, 0.86) +- (0.34, 0.25)  #(C)=10
 
 Boundary mode
 ok    Eg1 boundary 2D  H=1                  (0.08, 1.46) +- (0.01, 0.07)  #(C)=4

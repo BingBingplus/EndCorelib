@@ -1,8 +1,0 @@
-EndCorelib  mode=EndCover  method=splitonly  stepB=lohnerHO  tubedegree=1  order=20  n=2
-         f  = (2*x-2*x*y, -y+x*y)
-         B0 = {[0.9, 1.1],[2.9, 3.1]}   H=5.5   eps=0.1
-time(ms)=22228
-Hull(T=5.500000)={[0.627552, 1.488724],[2.819881, 3.103098]}
-B1=(1.058138, 2.961490) +- (0.430586, 0.141608)
-wmax(B1)=0.861172
-#(C)=253  #E0=253  max_{B in C} wmax(B)=0.099676

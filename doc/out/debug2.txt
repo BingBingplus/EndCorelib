@@ -3,23 +3,23 @@ EndCorelib  mode=EndCover  method=tube  stepB=lohner  tubedegree=1  order=20  n=
          f  = (2*x-2*x*y, -y+x*y)
          B0 = {[0.9, 1.1],[2.9, 3.1]}   H=4   eps=0.5
      time    run depth  wmax(B) wmax(E_m) queue    done  outcome
-     0.1s      scaffold laid out to t=4: 55 stages, wmax(E_0)=2.0e-01 wmax(E_m)=6.3e+00
-     0.3s      Refine pass 1: wmax(E_m)=8.0e-01 wmax(E_0)=2.0e-01 mu_max=3.39 m=55 bisected=55 frozen=0 splits=1
-     0.8s      Refine pass 2: wmax(E_m)=4.1e-01 wmax(E_0)=1.0e-01 mu_max=3.04 m=55 bisected=55 frozen=0 splits=1
-     0.8s      1     0  2.0e-01   4.1e-01     2   25.0%  resolved, E_0 -> 1.0e-01, 2 split off
-     0.9s      scaffold laid out to t=4: 44 stages, wmax(E_0)=1.0e-01 wmax(E_m)=5.2e-01
-     1.1s      Refine pass 1: wmax(E_m)=2.4e-01 wmax(E_0)=1.0e-01 mu_max=2.87 m=44 bisected=44 frozen=0 splits=1
-     1.1s      2     2  1.0e-01   2.4e-01     2   37.5%  resolved, E_0 -> 1.0e-01, 1 split off
-     1.2s      scaffold laid out to t=4: 42 stages, wmax(E_0)=1.0e-01 wmax(E_m)=2.6e-01
-     1.2s      3     3  1.0e-01   2.6e-01     1   50.0%  resolved
-     1.3s      scaffold laid out to t=4: 46 stages, wmax(E_0)=2.0e-01 wmax(E_m)=1.0e+00
-     1.4s      Refine pass 1: wmax(E_m)=3.9e-01 wmax(E_0)=1.0e-01 mu_max=2.82 m=46 bisected=46 frozen=0 splits=1
-     1.4s      4     1  2.0e-01   3.9e-01     1   75.0%  resolved, E_0 -> 1.0e-01, 1 split off
-     1.5s      scaffold laid out to t=4: 44 stages, wmax(E_0)=1.0e-01 wmax(E_m)=4.6e-01
-     1.5s      5     2  1.0e-01   4.6e-01     0  100.0%  resolved
-     1.5s  EndCover finished: 5 scaffolds processed, deepest level 3, #(C)=5
-time(ms)=1500
-Hull(T=4.000000)={[1.093289, 1.784663],[0.146599, 0.229647]}
-B1=(1.438976, 0.188123) +- (0.345687, 0.041524)
-wmax(B1)=0.691374
-#(C)=5  #E0=5  max_{B in C} wmax(B)=0.458567
+     0.0s      Refine phase 1: wmax(E_m)=5.7e-01 wmax(E_0)=2.0e-01 mu_max=2.19 m=10 frozen=0 splits=1
+     0.0s      Refine phase 2: wmax(E_m)=2.4e-01 wmax(E_0)=1.0e-01 mu_max=1.83 m=10 frozen=0 splits=1
+     0.0s      Refine phase 1: wmax(E_m)=5.1e-01 wmax(E_0)=1.0e-01 mu_max=3.18 m=13 frozen=0 splits=1
+     0.0s      Refine phase 2: wmax(E_m)=2.7e-01 wmax(E_0)=5.0e-02 mu_max=2.97 m=13 frozen=0 splits=1
+     0.0s      1     0  2.0e-01   1.8e-01     4    6.3%  resolved, m=13, E_0 -> 5.0e-02, 4 split off
+     0.0s      2     4  5.0e-02   1.8e-01     3   12.5%  resolved, m=13
+     0.0s      Refine phase 1: wmax(E_m)=2.5e-01 wmax(E_0)=5.0e-02 mu_max=2.84 m=13 frozen=0 splits=1
+     0.0s      3     3  1.0e-01   1.7e-01     3   18.8%  resolved, m=13, E_0 -> 5.0e-02, 1 split off
+     0.0s      4     4  5.0e-02   1.7e-01     2   25.0%  resolved, m=13
+     0.0s      5     2  1.0e-01   4.9e-01     1   50.0%  resolved, m=13
+     0.0s      Refine phase 1: wmax(E_m)=2.0e-01 wmax(E_0)=1.0e-01 mu_max=1.78 m=10 frozen=0 splits=1
+     0.0s      6     1  2.0e-01   4.5e-01     1   75.0%  resolved, m=13, E_0 -> 1.0e-01, 1 split off
+     0.0s      7     2  1.0e-01   4.3e-01     0  100.0%  resolved, m=13
+     0.0s  EndCover finished: 7 scaffolds processed, deepest level 4, #(C)=7
+     0.0s  work: 790 Lohner steps, 161 stage walks, 6 Refine phases, 6 splits, 30 bisections, 39 EulerTube calls
+time(ms)=39
+Hull(T=4.000000)={[1.105705, 1.761170],[0.148369, 0.234155]}
+B1=(1.433438, 0.191262) +- (0.327732, 0.042893)
+wmax(B1)=0.655465
+#(C)=7  #E0=7  max_{B in C} wmax(B)=0.494632

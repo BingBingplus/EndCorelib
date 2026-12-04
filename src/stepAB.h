@@ -1,292 +1,199 @@
 #pragma once
 // ===========================================================================
-//  stepAB.h  --  StepA, StepB, the tube thresholds, and the solution chain
+//  stepAB.h  --  StepA, StepB and the quantities the scaffold needs
 //
-//  This file implements the one-step machinery of the paper:
+//      StepA(E0, H, delta)       Subsection 4.1, Lemma 4.1
+//      fullEnclosure(E, h)       an admissible full enclosure for a given h
+//      StepB                     Subsection 4.2: Lohner's method (core/lohner.h)
+//      h_euler(H, M, mu, delta)  equation (2.6), Lemma 2.2
+//      mu_2(J_f(F)), ||f^[2](F)||
 //
-//      StepA                    Subsection 4.1, Lemma 4.1
-//      admissibility test       equation (2.2)
-//      StepB                    Subsection 4.2
-//      Lemma 2.1 ball           Subsection 2.4
-//      h_euler(H,M,mu,delta)    equation (2.6), Lemma 2.2
-//      SolutionChain            how a stage chain is evaluated (see below)
-//
-//  Interval arithmetic and the normalised Taylor coefficients f^[i] are taken
-//  from the underlying validated-arithmetic library; everything above is
-//  built here.
+//  All Taylor expansions have the order k of the command line (20).
 // ===========================================================================
 
-#include <cmath>
-#include <limits>
-#include <memory>
-#include <stdexcept>
 #include <utility>
-#include <vector>
-#include "types.h"
+#include "core/lohner.h"
 
-// Taylor order k used inside StepA, i.e. the order of the remainder that
-// equation (2.2) certifies.  StepB runs at the user's order (the paper uses 20).
-static constexpr int STEPA_ORDER = 5;
+using ec::Interval;
+using ec::IVec;
+using ec::IMat;
 
-// ═══════════════════════════════════════════════════════════════════════════
-//  Taylor polynomial of a step                     (paper, Subsection 2.2)
-// ═══════════════════════════════════════════════════════════════════════════
-//  P(E, h) = sum_{i<k} [0,h]^i f^[i](E),  evaluated by Horner's rule as
-//  recommended in Subsection 4.1.
-inline IVector taylorPolyOverStep(IMap f, const IVector& E, double h, int k) {
-    const int n = E.dimension();
-    ICnOdeSolver s(f, k);
-    s.computeCoefficients(E, k);
+class Engine {
+public:
+    Engine(const ec::VectorField& f, int order)
+        : f_(f), n_(f.n), k_(order), lohner_(f, params(order)), a_(f), b_(f) {}
 
-    IVector P(n);
-    for (int j = 0; j < n; ++j) {
-        P[j] = s.coefficient(j, k - 1);
-        for (int d = k - 2; d >= 1; --d)
-            P[j] = P[j] * interval(0.0, h) + s.coefficient(j, d);
-        P[j] = P[j] * interval(0.0, h) + E[j];
+    int dim() const { return n_; }
+    int order() const { return k_; }
+    const ec::VectorField& field() const { return f_; }
+    ec::Lohner& lohner() { return lohner_; }
+
+    // ── StepA  (paper, Subsection 4.1) ───────────────────────────────────
+    //  h <- 0
+    //  While (H > h)
+    //      F1 <- sum_{i<k} [0,H]^i f^[i](E0) + Box(delta)
+    //      M  <- ( ||f^[k](F1)_1||, ..., ||f^[k](F1)_n|| )
+    //      h  <- min{ H, min_i (delta / M_i)^{1/k} }
+    //      H  <- H/2
+    //  F1 <- sum_{i<k} [0,h]^i f^[i](E0) + [0,h]^k f^[k](F1)
+    //  Throws when no admissible pair is found.
+    //  Returns (h, F1) with F1 the contracted enclosure; Fwide receives the
+    //  enclosure before the contraction, sum_{i<k} [0,H]^i f^[i](E0) + Box(delta).
+    std::pair<double, IVec> stepA(const IVec& E0, double H, double delta, IVec* Fwide = nullptr) {
+        const int k = k_;
+        a_.compute(E0, k - 1, false);                  // D_i = f^[i](E0), i < k
+        std::vector<IVec> D(static_cast<size_t>(k), IVec(static_cast<size_t>(n_)));
+        for (int i = 0; i < k; ++i)
+            for (int v = 0; v < n_; ++v) D[size_t(i)][size_t(v)] = a_.coef(v, i);
+
+        double h = 0.0;
+        IVec F1;
+        IVec fk(static_cast<size_t>(n_));
+        IVec Fh, fkh;                                  // F1 and f^[k](F1) of the current h
+        while (H > h) {
+            if (!(H > 1e-300)) throw std::runtime_error("StepA: no admissible step");
+            F1 = polyOver(D, Interval(0.0, H));
+            for (int v = 0; v < n_; ++v) F1[size_t(v)] += Interval(-delta, delta);
+            double hh = H;
+            try {
+                if (!ec::finite(F1)) throw std::runtime_error("");
+                b_.compute(F1, k, false);
+                for (int v = 0; v < n_; ++v) {
+                    fk[size_t(v)] = b_.coef(v, k);
+                    const double M = ec::mag(fk[size_t(v)]);
+                    if (!std::isfinite(M)) { hh = 0.0; break; }
+                    if (M > 0.0) hh = std::min(hh, 0.999999 * std::exp(std::log(delta / M) / k));
+                }
+            } catch (const std::exception&) { hh = 0.0; }    // M = infinity: h = 0
+            if (hh > 0.0) { h = hh; Fh = F1; fkh = fk; }
+            H /= 2.0;
+        }
+        F1 = Fh;
+        fk = fkh;
+        // the last line of the pseudo-code; checked, so that rounding cannot
+        // break the inclusion
+        const Interval hk(0.0, ec::powi(Interval(h), k).hi);
+        IVec Fc = polyOver(D, Interval(0.0, h));
+        for (int v = 0; v < n_; ++v) Fc[size_t(v)] += hk * fk[size_t(v)];
+        if (!ec::subset(Fc, F1)) throw std::runtime_error("StepA: inclusion failed");
+        if (Fwide) *Fwide = F1;
+        return {h, Fc};
     }
-    return P;
-}
 
-// ═══════════════════════════════════════════════════════════════════════════
-//  StepA                                       (paper, Subsection 4.1)
-// ═══════════════════════════════════════════════════════════════════════════
-//
-//  StepA(E0, H, delta) -> (h, F1) with (E0, h, F1) a delta-admissible triple
-//  and h <= H.  Admissibility is the inclusion of equation (2.2):
-//
-//      sum_{i<k} [0,h]^i f^[i](E0) + [0,h]^k f^[k](F1)  subset  F1.
-//
-//  Two entry points, one algorithm:
-//
-//    StepA(f, E0, H, delta)          chooses h as large as Lemma 4.1 allows
-//    StepAatStep(f, E0, h, delta)    h is already fixed -- by a scaffold
-//                                    stage, or by StepA itself -- and only
-//                                    the full enclosure is wanted
-//
-//  Both finish with the contraction of the last line of the StepA pseudo-code,
-//
-//      F1  <-  sum_{i<k} [0,h]^i f^[i](E0) + [0,h]^k f^[k](F1),
-//
-//  which replaces the inflated candidate by the (narrower) set the inclusion
-//  actually certifies.
-
-// StepA with the step size prescribed.  Returns the contracted F1.
-inline IVector StepAatStep(IMap f, const IVector& E, double h,
-                           double delta, int k = STEPA_ORDER) {
-    const int n = E.dimension();
-    const IVector P = taylorPolyOverStep(f, E, h, k);
-    const interval hk(0.0, std::pow(h, k));
-
-    // Candidate F1 = P + Box(inflation), inflated until (2.2) holds.
-    double inflation = std::max(delta, 1e-14);
-    const double inflationMax = std::max(1.0, 1e3 * (wmax(E) + 1.0));
-
-    for (int attempt = 0; attempt < 40 && inflation <= inflationMax;
-         ++attempt, inflation *= 2.0) {
-        IVector F(n);
-        for (int j = 0; j < n; ++j) F[j] = P[j] + interval(-inflation, inflation);
-
-        IVector Fc(n);
+    // Is (E0, h, F1) admissible, i.e.
+    //   P = sum_{i<k} [0,h]^i f^[i](E0) + [0,h]^k f^[k](F1)  inside  F1 ?
+    // If so, P (a full enclosure as well) is returned in Fout.
+    bool admissible(const IVec& E0, double h, const IVec& F1, IVec& Fout) {
         try {
-            ICnOdeSolver s(f, k);
-            s.computeCoefficients(F, k);
-            for (int j = 0; j < n; ++j)
-                Fc[j] = P[j] + hk * s.coefficient(j, k);   // the contraction
-        } catch (const std::exception&) {
-            continue;                                      // F too wide for f
+            const int k = k_;
+            a_.compute(E0, k - 1, false);
+            std::vector<IVec> D(static_cast<size_t>(k), IVec(static_cast<size_t>(n_)));
+            for (int i = 0; i < k; ++i)
+                for (int v = 0; v < n_; ++v) D[size_t(i)][size_t(v)] = a_.coef(v, i);
+            b_.compute(F1, k, false);
+            const Interval hk(0.0, ec::powi(Interval(h), k).hi);
+            Fout = polyOver(D, Interval(0.0, h));
+            for (int v = 0; v < n_; ++v) Fout[size_t(v)] += hk * b_.coef(v, k);
+            return ec::subset(Fout, F1);
+        } catch (const std::exception&) { return false; }
+    }
+
+    // An admissible full enclosure of the step (E, h): F with
+    //   sum_{i<k} [0,h]^i f^[i](E) + [0,h]^k f^[k](F)  inside  F.
+    // Returns false when none is found.
+    bool fullEnclosure(const IVec& E, double h, IVec& F) {
+        try {
+            lohner_.boxSeries().compute(E, k_, false);
+            IVec rc;
+            return lohner_.enclose(E, h, k_, F, rc);
+        } catch (const std::exception&) { return false; }
+    }
+
+    // f(B) and J_f(B)
+    IVec field(const IVec& B) { IVec fx; a_.evalField(B, fx, nullptr); return fx; }
+    IMat jacobian(const IVec& B) { IVec fx; IMat J; a_.evalField(B, fx, &J); return J; }
+
+    // an upper bound on mu_2(J_f(B))
+    double logNorm(const IVec& B) {
+        try { return ec::logNormBound(jacobian(B)); }
+        catch (const std::exception&) { return ec::INF; }
+    }
+
+    // an upper bound on || f^[2](B) || = || J_f(B) f(B) || / 2
+    double normF2(const IVec& B) {
+        try {
+            IVec fx; IMat J;
+            a_.evalField(B, fx, &J);
+            return ec::nextUp(ec::normBound(J * fx) * 0.5);
+        } catch (const std::exception&) { return ec::INF; }
+    }
+
+    // ── The tightening of StepB by Lemma 2.1  (paper, Subsection 4.2) ─────
+    //  (E0, h, F1) admissible, mu >= mu_2(J_f(F1)), E1 an end-enclosure of
+    //  (E0, h).  With p = m(E0),
+    //      q0 = sum_{i<k} h^i f^[i](p),   r0 = max_{x in E0} ||x - p||_2 e^{mu h},
+    //  End(E0, h) lies in Box(B) = Box_{q0}(r0) + h^k f^[k](F1), and
+    //  E1 /\ Box(B) is returned.  Box(B) contains the solution through p
+    //  widened by r0 in every coordinate, so for r0 >= wmax(E1) it contains
+    //  E1, and E1 is returned as it is.
+    IVec tighten(const IVec& E0, const Interval& h, const IVec& F1, double mu, const IVec& E1) {
+        if (!std::isfinite(mu) || F1.empty()) return E1;
+        try {
+            const IVec p = ec::midVec(E0);
+            const double r0 = (Interval(ec::radiusAbout(E0, p)) * ec::exp(Interval(mu) * h)).hi;
+            if (!(r0 < ec::wmax(E1))) return E1;
+            const int k = k_;
+            a_.compute(p, k - 1, false);
+            std::vector<IVec> D(static_cast<size_t>(k), IVec(static_cast<size_t>(n_)));
+            for (int i = 0; i < k; ++i)
+                for (int v = 0; v < n_; ++v) D[size_t(i)][size_t(v)] = a_.coef(v, i);
+            IVec B = polyOver(D, h);
+            b_.compute(F1, k, false);
+            const Interval hk = ec::powi(h, k);
+            for (int v = 0; v < n_; ++v) B[size_t(v)] += hk * b_.coef(v, k) + Interval(-r0, r0);
+            if (!ec::finite(B)) return E1;
+            return ec::intersect(E1, B);
+        } catch (const std::exception&) { return E1; }
+    }
+
+private:
+    const ec::VectorField& f_;
+    int n_, k_;
+    ec::Lohner lohner_;
+    ec::TaylorSeries a_, b_;
+
+    static ec::LohnerParams params(int order) {
+        ec::LohnerParams p;
+        p.order = order;
+        p.absTol = p.relTol = 1e-21;
+        return p;
+    }
+
+    IVec polyOver(const std::vector<IVec>& D, const Interval& T) const {
+        IVec P(static_cast<size_t>(n_));
+        const int k = int(D.size());
+        for (int v = 0; v < n_; ++v) {
+            Interval s = D[size_t(k - 1)][size_t(v)];
+            for (int i = k - 2; i >= 0; --i) s = s * T + D[size_t(i)][size_t(v)];
+            P[size_t(v)] = s;
         }
-
-        bool admissible = true;
-        for (int j = 0; j < n; ++j)
-            if (!(Fc[j].leftBound()  > F[j].leftBound() &&
-                  Fc[j].rightBound() < F[j].rightBound())) { admissible = false; break; }
-        if (admissible) return Fc;
+        return P;
     }
-    throw std::runtime_error("StepA: no admissible full enclosure at this step size");
-}
-
-// StepA proper: pick h, then certify and contract F1.
-//
-//   h  <-  0
-//   While (H > h)
-//       F1 <- sum_{i<k} [0,H]^i f^[i](E0) + Box(delta)
-//       M  <- ( ||f^[k](F1)||_1, ..., ||f^[k](F1)||_n )
-//       h  <- min{ H, min_i (delta_i / M_i)^{1/k} }        (Lemma 4.1)
-//       H  <- H/2
-//   F1 <- sum_{i<k} [0,h]^i f^[i](E0) + [0,h]^k f^[k](F1)
-//
-//  `delta` bounds the k-th order remainder componentwise; it is the delta of
-//  Subsection 4.1, not the tube tolerance delta_i of item [G5].
-inline std::pair<double, IVector> StepA(IMap f, IVector E0, double H,
-                                        double delta, int k = STEPA_ORDER) {
-    const int n = E0.dimension();
-    ICnOdeSolver solver(f, k);
-    solver.computeCoefficients(E0, k);
-
-    double trialH = H;
-    double h      = 0.0;
-    IVector F1(n);
-
-    while (h < trialH / 2.0) {
-        IVector P(n);
-        for (int j = 0; j < n; ++j) {
-            P[j] = solver.coefficient(j, k - 1);
-            for (int d = k - 2; d >= 1; --d)
-                P[j] = P[j] * interval(0.0, trialH) + solver.coefficient(j, d);
-            P[j] = P[j] * interval(0.0, trialH) + E0[j];
-        }
-        for (int j = 0; j < n; ++j) F1[j] = P[j] + interval(-delta, delta);
-
-        ICnOdeSolver probe(f, k);
-        probe.computeCoefficients(F1, k);
-        IVector dk(n);
-        for (int j = 0; j < n; ++j) dk[j] = probe.coefficient(j, k);
-
-        capd::vectalg::EuclNorm<IVector, IMatrix> euclNorm;
-        const double M = euclNorm(dk).rightBound();
-        h = std::pow(delta / M, 1.0 / k);
-        if (h >= trialH) { h = trialH; break; }
-        trialH /= 2.0;
-    }
-
-    // Last line of the pseudo-code: replace the inflated F1 by what (2.2)
-    // certifies at the chosen h.  The loop's F1 is delta-admissible already,
-    // by the loop invariant.
-    try {
-        F1 = StepAatStep(f, E0, h, delta, k);
-    } catch (const std::exception&) {
-    }
-    return {h, F1};
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-//  StepB                                        (paper, Subsection 4.2)
-// ═══════════════════════════════════════════════════════════════════════════
-//
-//  StepB(E0, h, F1) -> E1 upgrades the admissible triple (E0, h, F1) to an
-//  admissible quad (E0, h, F1, E1) by computing an end-enclosure of
-//  End(E0, h).  StepB is Lohner's method: the centred term
-//
-//      ( sum_{i<k} h^i J_{f^[i]}(E0) ) . (E0 - m(E0))
-//
-//  is a *matrix acting on E0*, and it is kept as such -- a doubleton
-//
-//      E1 = q1 + C1 . r0 + B1 . r1
-//
-//  with a QR-preconditioned frame -- instead of being re-enclosed in an
-//  axis-aligned box.  Re-enclosing it once per step is precisely what
-//  produces the wrapping effect; see SolutionChain at the end of this file.
-//
-//  Four variants:
-//
-//    stepB = 0   Lohner's method
-//    stepB = 1   Lohner's method intersected with the ball of Lemma 2.1
-//    stepB = 2   Lohner's method with a higher-order a-priori enclosure,
-//                intersected with the ball of Lemma 2.1
-//    stepB = 3   as stepB = 2 without the ball
-//
-//  Variants 2 and 3 carry a tighter a-priori enclosure and are sharper on
-//  mild problems; variants 0 and 1 hold up better when the flow expands
-//  strongly.
-
-// Lohner's method: one step of size h from the box B0.
-inline IVector stepBlohner(IMap f, int degree, double h, IVector B0) {
-    ICnOdeSolver solver(f, degree);
-    ICnTimeMap timeMap(solver);
-    CnRect2Set s(B0, 3.0);
-    return timeMap(interval(h), s);
-}
-
-// Lohner's method with a higher-order a-priori enclosure.
-inline IVector stepBlohnerHO(IMap f, int degree, double h, IVector B0) {
-    IOdeSolver solver(f, degree);
-    ITimeMap timeMap(solver);
-    C0HORect2Set s(B0);
-    return timeMap(interval(h), s);
-}
-
-// ── Lemma 2.1 ──────────────────────────────────────────────────────────────
-//  If x1 is the trajectory through m(E0) and mu is a logNorm bound on a full
-//  enclosure of (E0, h), then
-//
-//      End(E0, h)  subset  Ball_{x1(h)}( r0 e^{mu h} ),
-//      r0 = (1/2) wmax(Ball(E0)),
-//
-//  so the box around that ball can only tighten an end-enclosure.
-//
-//  r0 is the radius of the smallest *Euclidean* ball containing E0: Lemma 2.1
-//  is stated in the Euclidean norm, and the max half-width would understate
-//  the spread.  The bound is skipped whenever e^{mu h} carries no information.
-inline IVector logNormBallTighten(IMap f, int order, double h, const IVector& E0,
-                                  double mu, int dim, const IVector& E) {
-    const double r = euclideanRadius(E0) * std::exp(mu * h);
-    if (!std::isfinite(r) || r <= 0.0 || r >= 1e12) return E;
-
-    IVector centre(dim);
-    const std::vector<double> c = midpoint(E0);
-    for (int j = 0; j < dim; ++j)
-        centre[j] = interval(c[static_cast<size_t>(j)], c[static_cast<size_t>(j)]);
-
-    IVector q;
-    try {
-        q = stepBlohner(f, order, h, centre);            // thin: x1(h)
-    } catch (const std::exception&) {
-        return E;
-    }
-
-    IVector ball(dim);
-    for (int j = 0; j < dim; ++j) {
-        ball[j] = q[j] + interval(-r, r);
-        if (!std::isfinite(ball[j].leftBound()) || !std::isfinite(ball[j].rightBound()))
-            return E;
-    }
-    return IntersectB(E, ball);
-}
-
-inline IVector stepBlohnerWithMu(IMap f, int degree, double h, IVector B0, double mu) {
-    IVector E = stepBlohner(f, degree, h, B0);
-    return logNormBallTighten(f, degree, h, B0, mu, B0.dimension(), E);
-}
-
-inline IVector stepBlohnerHOWithMu(IMap f, int degree, double h, IVector B0, double mu) {
-    IVector E = stepBlohnerHO(f, degree, h, B0);
-    return logNormBallTighten(f, degree, h, B0, mu, B0.dimension(), E);
-}
-
-// StepB dispatcher.
-inline IVector StepB(IMap f, int degree, double h, const IVector& B0,
-                     double mu, int stepBtype) {
-    switch (stepBtype) {
-    case 0: return stepBlohner(f, degree, h, B0);
-    case 1: return stepBlohnerWithMu(f, degree, h, B0, mu);
-    case 2: return stepBlohnerHOWithMu(f, degree, h, B0, mu);
-    case 3: return stepBlohnerHO(f, degree, h, B0);
-    default: return stepBlohner(f, degree, h, B0);
-    }
-}
+};
 
 // ═══════════════════════════════════════════════════════════════════════════
 //  Tube threshold                     (paper, Lemma 2.2, equation (2.6))
 // ═══════════════════════════════════════════════════════════════════════════
-//
 //                       / min{H, mu delta / (M (e^{mu H} - 1))}                   mu > 0
 //  h_euler(H,M,mu,delta) = | min{H, delta / (M H)}                                mu = 0
 //                       \ min{H, 2 mu delta / (2 M (e^{mu H} - 1) - mu^2 delta)}  mu < 0
-//
-//  H     : stage length
-//  M     : bound on || f^[2] || over the full enclosure
-//  mu    : logNorm bound on the full enclosure
-//  delta : target tube radius
-//
-//  If 0 < h <= h_euler then the Euler polygon (2.5) stays inside the
-//  delta-tube of the exact trajectory (Lemma 2.2).  M = 0 means that the
-//  Euler polygon is exact.  A return value of 0 means "no usable tube at
-//  this stage", which is what an overflowing e^{mu H} amounts to.
+//  M = 0 means that the Euler polygon is exact; 0 is returned when no tube
+//  is usable (an overflowing e^{mu H}).
 inline double hEuler(double H, double M, double mu, double delta) {
     if (!(H > 0.0) || !(delta > 0.0)) return 0.0;
     if (M == 0.0) return H;
-    const double e = std::expm1(mu * H);                 // e^{mu H} - 1
+    if (!std::isfinite(M) || !std::isfinite(mu)) return 0.0;
+    const double e = std::expm1(mu * H);
     if (!std::isfinite(e)) return 0.0;
     double h;
     if (mu > 0.0)       h = mu * delta / (M * e);
@@ -295,180 +202,3 @@ inline double hEuler(double H, double M, double mu, double delta) {
     if (!std::isfinite(h) || h <= 0.0) return 0.0;
     return std::min(H, h);
 }
-
-//  The step-size threshold h^i_euler of stage i (item [G5]).  The tube of
-//  Theorem 5.1 follows the Euler polygon (2.5) of the centre, so the
-//  threshold is h_euler of (2.6), with M = || J_f(F) . f(F) || / 2, which
-//  bounds || f^[2] || on F.  `tubedegree` is 1, the Euler tube; the command
-//  line accepts no other degree.
-inline double computeHTube(IMap f, const IVector& F_enclosure,
-                            double H, double delta, double mu,
-                            int /*tubedegree*/, int /*degreeAvail*/) {
-    IMatrix J      = computeJacobian(f, F_enclosure);
-    IVector fval   = f(F_enclosure);
-    IVector coeffs = J * fval;
-    capd::vectalg::EuclNorm<IVector, IMatrix> euclNorm;
-    const double M = euclNorm(coeffs).rightBound() / 2.0;
-    return hEuler(H, M, mu, delta);
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-//  SolutionChain : how a chain of mini-quads is evaluated
-// ═══════════════════════════════════════════════════════════════════════════
-//
-//  A stage of the scaffold is a chain of admissible mini-quads
-//
-//      E_{i-1} -> Quad[i,1] -> ... -> Quad[i,2^l_i] -> E_i        (eq. (5.1))
-//
-//  The centred term of StepB is a parallelepiped, and storing it as an
-//  axis-aligned box at every mini-step is what produces the wrapping effect.
-//  SolutionChain therefore carries a single doubleton
-//
-//      E_j = q_j + C_j . r0 + B_j . r_j
-//
-//  anchored at E_0 through the whole chain, so that E_j is the accumulated
-//  affine map A_j applied to the original E_0.  A hull is taken only when a
-//  value of E_j is reported, and a reported hull is never fed back into the
-//  propagation.
-//
-//  `stepBtype` selects the same representation as the StepB variant above.
-class SolutionChain {
-public:
-    SolutionChain(const IMap& f, int order, const IVector& E0, int stepBtype)
-        : m_f(f), m_order(order), m_plain(stepBtype <= 1)
-    {
-        // The propagator refers to the map, so the chain owns m_f (declared
-        // first) and is not copyable.
-        restart(E0);
-    }
-
-    SolutionChain(const SolutionChain&)            = delete;
-    SolutionChain& operator=(const SolutionChain&) = delete;
-
-    // Start the chain again at E_0, at time 0.  Refine's Split halves E_0,
-    // and the scaffold is then evaluated once more from the smaller box.
-    void restart(const IVector& E0) {
-        m_hull       = E0;
-        m_t          = 0.0;
-        m_widthLimit = 1e4 * (wmax(E0) + 1.0);
-        if (m_plain) {
-            m_plainSolver = std::make_unique<ICnOdeSolver>(m_f, m_order);
-            m_plainSet    = std::make_unique<CnRect2Set>(E0, 3.0);
-        } else {
-            m_hoSolver = std::make_unique<IOdeSolver>(m_f, m_order);
-            m_hoSet    = std::make_unique<C0HORect2Set>(E0);
-        }
-    }
-
-    // ── one step at a time ──────────────────────────────────────────────
-    //
-    //  The scaffold is laid out one step at a time, every step becoming a
-    //  stage or a mini-step of one.  Three primitives are enough:
-    //
-    //      proposedStep()  the length of the last step, a guide to the next
-    //      step(hmax)      one step of at most hmax: the step StepB wants,
-    //                      cut back to hmax when it would be longer
-    //      marchTo(t)      reach t exactly, halving any step that fails
-    //
-    //  step() returns false and leaves the doubleton exactly as it was when
-    //  the step cannot be taken, so the caller halves it and tries again: a
-    //  halved step is a shorter stage, or one more mini-step.  The doubleton
-    //  itself is never re-enclosed in a box.
-
-    double proposedStep() const {
-        return m_plain ? m_plainSolver->getStep().rightBound()
-                       : m_hoSolver->getStep().rightBound();
-    }
-
-    bool step(double hmax) {
-        if (!(hmax > 0.0)) return false;
-        const double hp = proposedStep();
-        return doStep((hp > 0.0 && hp <= hmax) ? 0.0 : hmax, hmax);
-    }
-
-    bool marchTo(double t) {
-        const double hMin = 1e-13 * std::max(1.0, std::fabs(t));
-        int guard = 0;
-        while (m_t < t && guard++ < 200000) {
-            double h = t - m_t;
-            while (!step(h)) {
-                h *= 0.5;
-                if (!(h > hMin)) return false;
-            }
-        }
-        return m_t >= t;
-    }
-
-    const IVector& hull() const { return m_hull; }
-    double time() const { return m_t; }
-
-private:
-    //  One step, ending no later than hmax from now.  h = 0 means "the step
-    //  StepB wants", which its error control chooses afresh for every step
-    //  and which is therefore capped at hmax; h > 0 means exactly h.  The
-    //  doubleton is put back as it was when the step does not go through.
-    bool doStep(double h, double hmax) {
-        if (m_plain) {
-            CnRect2Set snap(*m_plainSet);
-            const auto cap = m_plainSolver->getMaxStep();
-            bool ok = true;
-            try {
-                if (h > 0.0) { m_plainSolver->turnOffStepControl(); m_plainSolver->setStep(h); }
-                else         m_plainSolver->setMaxStep(interval(hmax));
-                m_plainSet->move(*m_plainSolver);
-            } catch (const std::exception&) { ok = false; }
-            if (h > 0.0) m_plainSolver->turnOnStepControl();
-            m_plainSolver->setMaxStep(cap);
-            if (ok) {
-                const IVector next(*m_plainSet);
-                if (usable(next)) {
-                    m_hull = next;
-                    m_t    = m_plainSet->getCurrentTime().rightBound();
-                    return true;
-                }
-            }
-            *m_plainSet = snap;
-            return false;
-        }
-        C0HORect2Set snap(*m_hoSet);
-        const auto cap = m_hoSolver->getMaxStep();
-        bool ok = true;
-        try {
-            if (h > 0.0) { m_hoSolver->turnOffStepControl(); m_hoSolver->setStep(h); }
-            else         m_hoSolver->setMaxStep(interval(hmax));
-            m_hoSet->move(*m_hoSolver);
-        } catch (const std::exception&) { ok = false; }
-        if (h > 0.0) m_hoSolver->turnOnStepControl();
-        m_hoSolver->setMaxStep(cap);
-        if (ok) {
-            const IVector next(*m_hoSet);
-            if (usable(next)) {
-                m_hull = next;
-                m_t    = m_hoSet->getCurrentTime().rightBound();
-                return true;
-            }
-        }
-        *m_hoSet = snap;
-        return false;
-    }
-
-    // The step is accepted only when it returns a finite box; otherwise the
-    // caller halves it.
-    bool usable(const IVector& B) const {
-        for (int k = 0; k < B.dimension(); ++k)
-            if (!std::isfinite(B[k].leftBound()) || !std::isfinite(B[k].rightBound()))
-                return false;
-        return wmax(B) <= m_widthLimit;
-    }
-
-    IMap m_f;                       // owned; the propagator refers to it
-    int  m_order;
-    bool m_plain;
-    std::unique_ptr<ICnOdeSolver> m_plainSolver;
-    std::unique_ptr<CnRect2Set>   m_plainSet;
-    std::unique_ptr<IOdeSolver>   m_hoSolver;
-    std::unique_ptr<C0HORect2Set> m_hoSet;
-    IVector m_hull;
-    double  m_t;                    // time of m_hull
-    double  m_widthLimit;
-};

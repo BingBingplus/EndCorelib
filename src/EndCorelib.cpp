@@ -26,8 +26,7 @@
 //                   0 = Bisect + EulerTube + Split   (Refine of Section 5)
 //                   1 = Bisect + Split
 //                   2 = Split only
-//    stepB        0 = Lohner              1 = Lohner + logNorm
-//                 2 = Lohner-HO + logNorm 3 = Lohner-HO
+//    stepB        0 = Lohner's method (Subsection 4.2), the only value
 //    tubedegree   0 or 1 = the Euler tube of Section 5.2, threshold (2.6)
 //    n            dimension
 //    eps          the error bound eps of equation (1.3)
@@ -35,9 +34,9 @@
 //    T            the horizon H
 //    debug        progress reports on standard error (see progress.h)
 //                   0 = silent
-//                   1 = one line per sub-box of B0
-//                   2 = + one line per scaffold and per pass of Refine
-//                   3 = + one line per stage, and the containment checks
+//                   1 = one line per scaffold taken from the queue
+//                   2 = + one line per phase of Refine
+//                   3 = + one line per stage appended by Extend
 //    lo_i hi_i    the initial box B0
 //
 //  OUTPUT LEVELS (progressive: level k also prints everything below k)
@@ -65,9 +64,9 @@
 #include <stdexcept>
 #include <cmath>
 #include <algorithm>
+#include <memory>
 
-#include "boundary.h"   // runScaffold, Boundary modes, convex hull
-#include "endcover.h"   // EndCover
+#include "boundary.h"   // EndCover, the Boundary mode, convex hull
 #include "symparse.h"
 
 using namespace std;
@@ -79,32 +78,23 @@ using namespace std;
 static const char* modeName(int m)   { return m == 0 ? "EndCover" : "Boundary"; }
 static const char* methodName(int m) {
     switch (m) {
-    case REFINE_TUBE:   return "tube";
-    case REFINE_BISECT: return "bisect";
+    case REFINE_TUBE:      return "tube";
+    case REFINE_BISECT:    return "bisect";
     case REFINE_SPLITONLY: return "splitonly";
-    default:            return "?";
-    }
-}
-static const char* stepBName(int m) {
-    switch (m) {
-    case 0: return "lohner";
-    case 1: return "lohner+lognorm";
-    case 2: return "lohnerHO+lognorm";
-    case 3: return "lohnerHO";
-    default: return "?";
+    default:               return "?";
     }
 }
 
-static void saveBoxes(const std::vector<IVector>& boxes, const std::string& fname,
+static void saveBoxes(const std::vector<IVec>& boxes, const std::string& fname,
                       bool verbose) {
     std::ofstream fout(fname);
     if (!fout) { std::cerr << "Cannot open " << fname << "\n"; return; }
     fout << std::scientific << std::setprecision(17);
     for (size_t i = 0; i < boxes.size(); ++i) {
         fout << "Box " << i << ": ";
-        for (int d = 0; d < boxes[i].dimension(); ++d) {
-            fout << "[" << boxes[i][d].leftBound() << ", " << boxes[i][d].rightBound() << "]";
-            if (d + 1 < boxes[i].dimension()) fout << " x ";
+        for (size_t d = 0; d < boxes[i].size(); ++d) {
+            fout << "[" << boxes[i][d].lo << ", " << boxes[i][d].hi << "]";
+            if (d + 1 < boxes[i].size()) fout << " x ";
         }
         fout << "\n";
     }
@@ -113,55 +103,54 @@ static void saveBoxes(const std::vector<IVector>& boxes, const std::string& fnam
 }
 
 // "(m1, m2, ...) +- (r1, r2, ...)" -- the B1 column of Table 2.
-static std::string midRadString(const IVector& B) {
+static std::string midRadString(const IVec& B) {
     std::ostringstream os;
     os << std::fixed << std::setprecision(6);
     os << "(";
-    for (int i = 0; i < B.dimension(); ++i) {
-        os << (B[i].leftBound() + B[i].rightBound()) / 2.0;
-        if (i + 1 < B.dimension()) os << ", ";
+    for (size_t i = 0; i < B.size(); ++i) {
+        os << (B[i].lo + B[i].hi) / 2.0;
+        if (i + 1 < B.size()) os << ", ";
     }
     os << ") +- (";
-    for (int i = 0; i < B.dimension(); ++i) {
-        os << (B[i].rightBound() - B[i].leftBound()) / 2.0;
-        if (i + 1 < B.dimension()) os << ", ";
+    for (size_t i = 0; i < B.size(); ++i) {
+        os << (B[i].hi - B[i].lo) / 2.0;
+        if (i + 1 < B.size()) os << ", ";
     }
     os << ")";
     return os.str();
 }
 
 // One tab-separated row per run, appended to out.txt.
-static void appendLog(const std::string& tag, int mode, int method, int stepBtype,
+static void appendLog(const std::string& tag, int mode, int method,
                       double eps, int order, double H, int n,
-                      const IVector& B0, const IVector& B1,
+                      const IVec& B0, const IVec& B1,
                       size_t nCover, double timeSec) {
     const bool fresh = !std::ifstream("out.txt").good();
     std::ofstream f("out.txt", std::ios::app);
     if (!f) return;
     if (fresh) {
         f << "# EndCover run log.  One row per run; columns are tab separated.\n"
-             "# tag\tmode\tmethod\tstepB\teps\torder\tH\tn\tB1_mid\tB1_halfwidth"
+             "# tag\tmode\tmethod\teps\torder\tH\tn\tB1_mid\tB1_halfwidth"
              "\twmax(B1)\ttime_s\t#C\tB0\n";
     }
     f << std::setprecision(12);
     f << tag << '\t' << modeName(mode) << '\t' << methodName(method) << '\t'
-      << stepBtype << '\t' << eps << '\t' << order << '\t' << H << '\t' << n << '\t';
+      << eps << '\t' << order << '\t' << H << '\t' << n << '\t';
     f << '(';
-    for (int i = 0; i < n; ++i) { f << (B1[i].leftBound()+B1[i].rightBound())/2.0; if (i+1<n) f << ','; }
+    for (int i = 0; i < n; ++i) { f << (B1[size_t(i)].lo + B1[size_t(i)].hi) / 2.0; if (i + 1 < n) f << ','; }
     f << ")\t(";
-    for (int i = 0; i < n; ++i) { f << (B1[i].rightBound()-B1[i].leftBound())/2.0; if (i+1<n) f << ','; }
-    f << ")\t" << wmax(B1) << '\t' << timeSec << '\t' << nCover << '\t' << B0 << '\n';
+    for (int i = 0; i < n; ++i) { f << (B1[size_t(i)].hi - B1[size_t(i)].lo) / 2.0; if (i + 1 < n) f << ','; }
+    f << ")\t" << wmax(B1) << '\t' << timeSec << '\t' << nCover << '\t' << boxString(B0, 12) << '\n';
 }
 
-// The mini-scaffold every new scaffold Init(B) starts from (Subsection 3.3).
-static MiniScaffold initialMiniScaffold(double delta, double H) {
-    MiniScaffold G;
-    G.mu    = {1000.0};   // sentinel: no logNorm bound known yet
-    G.delta = delta;
-    G.hTube = H;
-    G.ell   = 0;
-    G.nTube = 1;
-    return G;
+// An enclosure of End(B, s), for the plots of output mode 4.
+static IVec imageAt(Engine& eng, const IVec& B, double s) {
+    ec::Doubleton D;
+    D.init(B);
+    eng.lohner().resetStep();
+    std::vector<IVec> none;
+    if (!stepB(eng, D, s, {}, none)) return B;
+    return D.hull;
 }
 
 static void usage() {
@@ -172,9 +161,9 @@ static void usage() {
       "  output_mode 0=time 1=+hull 2=+counts 3=+E0/E1 files 4=+plot files\n"
       "  mode        0=EndCover 1=Boundary\n"
       "  method      0=tube (default) 1=bisect 2=splitonly\n"
-      "  stepB       0=lohner 1=lohner+lognorm 2=lohnerHO+lognorm 3=lohnerHO\n"
-      "  tubedegree  0 or 1: the Euler tube (the only one available)\n"
-      "  debug       0=silent 1=per sub-box 2=+Refine passes 3=+stages (on stderr)\n";
+      "  stepB       0 (Lohner's method)\n"
+      "  tubedegree  0 or 1: the Euler tube\n"
+      "  debug       0=silent 1=per scaffold 2=+Refine phases 3=+stages (on stderr)\n";
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -186,8 +175,8 @@ int main(int argc, char* argv[]) {
 
     int    output_mode = 2;
     int    mode        = 0;   // 0 = EndCover, 1 = Boundary
-    int    method      = REFINE_TUBE;   // see refine.h / README S3.2
-    int    stepB_type  = 0;             // Lohner's method
+    int    method      = REFINE_TUBE;
+    int    stepB_type  = 0;
     int    tubedegree  = 0;
     int    n           = 0;
     double eps         = 1.0;
@@ -195,7 +184,7 @@ int main(int argc, char* argv[]) {
     double T           = 1.0;
     int    debuglevel  = 0;
     std::vector<std::string> SVar, SFun;
-    IVector B;
+    IVec B;
 
     // ── Argument parsing ────────────────────────────────────────────────
     try {
@@ -210,7 +199,8 @@ int main(int argc, char* argv[]) {
         if (n <= 0) throw std::runtime_error("n must be > 0");
         if (mode   < 0 || mode   > 1) throw std::runtime_error("mode must be 0 or 1");
         if (method < 0 || method > 2) throw std::runtime_error("method must be 0, 1 or 2");
-        if (stepB_type < 0 || stepB_type > 3) throw std::runtime_error("stepB must be 0..3");
+        if (stepB_type != 0) throw std::runtime_error("stepB must be 0 (Lohner's method)");
+        if (argc < 11 + 2 * n) throw std::runtime_error("too few arguments");
 
         for (int i = 0; i < n; ++i) SVar.push_back(argv[7 + i]);
         for (int i = 0; i < n; ++i) SFun.push_back(argv[7 + n + i]);
@@ -227,13 +217,13 @@ int main(int argc, char* argv[]) {
             throw std::runtime_error("tubedegree must be 0 or 1: EulerTube follows the Euler"
                                      " polygon, whose step-size threshold is (2.6)");
 
-        if (argc < 11 + 3 * n) throw std::runtime_error("missing interval bounds");
-        B.resize(n);
+        if (argc < 11 + 4 * n) throw std::runtime_error("missing interval bounds");
+        B.resize(size_t(n));
         for (int i = 0; i < n; ++i) {
             double lo = std::stod(argv[11 + 2 * n + 2 * i]);
             double hi = std::stod(argv[11 + 2 * n + 2 * i + 1]);
             if (lo > hi) throw std::runtime_error("lo > hi in the initial box");
-            B[i] = capd::interval(lo, hi);
+            B[size_t(i)] = Interval(lo, hi);
         }
     } catch (const std::exception& e) {
         std::cerr << "Argument error: " << e.what() << "\n\n";
@@ -244,55 +234,49 @@ int main(int argc, char* argv[]) {
     tubedegree = 1;                // 0 and 1 both select the Euler tube
 
     // ── Build the vector field ──────────────────────────────────────────
-    for (int i = 0; i < n; ++i) SFun[i] = expand_expression(SFun[i]);
-    const std::string mapStr = Convert_to_IMap(SVar, SFun);
-    const int degree = order;
+    for (int i = 0; i < n; ++i) SFun[size_t(i)] = expand_expression(SFun[size_t(i)]);
+    std::unique_ptr<ec::VectorField> field;
     try {
-        IMap check(mapStr, 3.0);
+        field = std::make_unique<ec::VectorField>(SVar, SFun);
     } catch (const std::exception& e) {
-        std::cerr << "Cannot read the right-hand side " << mapStr << "\n"
-                  << e.what() << "\n";
+        std::cerr << "Cannot read the right-hand side: " << e.what() << "\n";
         return 2;
     }
-    IMap F(mapStr, 3.0);       // degree-3 jet: enough for Jacobians
+    Engine eng(*field, order);
 
-    const double eps0  = eps;
-    const double delta = eps0 / 10.0;
-    const bool   chat  = (output_mode >= 3);   // progress chatter
+    const double eps0 = eps;
+    const bool   chat = (output_mode >= 3);   // progress chatter
 
     if (output_mode >= 1) {
         std::cout << "EndCorelib  mode=" << modeName(mode)
                   << "  method=" << methodName(method)
-                  << "  stepB=" << stepBName(stepB_type)
+                  << "  stepB=lohner"
                   << "  tubedegree=" << tubedegree
                   << "  order=" << order << "  n=" << n << "\n"
                   << "         f  = (";
-        for (int i = 0; i < n; ++i) { std::cout << SFun[i]; if (i+1<n) std::cout << ", "; }
-        std::cout << ")\n         B0 = " << B << "   H=" << T << "   eps=" << eps0 << "\n";
+        for (int i = 0; i < n; ++i) { std::cout << SFun[size_t(i)]; if (i + 1 < n) std::cout << ", "; }
+        std::ostringstream b0;
+        b0 << "{";
+        for (int i = 0; i < n; ++i)
+            b0 << "[" << B[size_t(i)].lo << ", " << B[size_t(i)].hi << "]" << (i + 1 < n ? "," : "");
+        b0 << "}";
+        std::cout << ")\n         B0 = " << b0.str() << "   H=" << T << "   eps=" << eps0 << "\n";
     }
 
     CoverResult Dat;
     Dat.hull = B;
-
-    const MiniScaffold G0 = initialMiniScaffold(delta, T);
-
-    // Extend and Refine one scaffold; returns the scaffolds Refine split off.
-    const endcover::ScaffoldRun run = [&](Scaffold& S) {
-        return runScaffold(S, F, eps0, delta, degree, T,
-                           method, stepB_type, tubedegree, debuglevel, n);
-    };
 
     auto t0 = std::chrono::high_resolution_clock::now();
 
     try {
         if (mode == 0) {
             // ── mode 0 : EndCover                (paper, Subsection 3.3)
-            endcover::EndCoverResult res = endcover::EndCover(B, G0, run, 2000000, debuglevel);
+            endcover::EndCoverResult res = endcover::EndCover(eng, B, T, eps0, method, debuglevel);
             Dat.C  = res.cover;
             Dat.E0 = res.initBoxes;
         } else {
             // ── mode 1 : Boundary, EndCover on each face of B0
-            BoundaryCover(Dat, B, G0, run, debuglevel, chat);
+            BoundaryCover(Dat, eng, B, T, eps0, method, debuglevel, chat);
         }
     } catch (const endcover::PrecisionLimit& ex) {
         std::cerr << "[" << modeName(mode) << " stopped] double precision exhausted\n"
@@ -308,10 +292,20 @@ int main(int argc, char* argv[]) {
     const double elapsedSec =
         std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count() / 1e6;
 
+    if (debuglevel >= progress::REFINE) {
+        const Stats& st = stats();
+        progress::report("work: " + std::to_string(st.lohnerSteps) + " Lohner steps, "
+                         + std::to_string(st.stageWalks) + " stage walks, "
+                         + std::to_string(st.phases) + " Refine phases, "
+                         + std::to_string(st.splits) + " splits, "
+                         + std::to_string(st.bisects) + " bisections, "
+                         + std::to_string(st.tubes) + " EulerTube calls");
+    }
+
     // ── B1 = Box(C) : the bounding box of the cover ─────────────────────
     if (!Dat.C.empty()) {
-        IVector hull = Dat.C.front();
-        for (size_t i = 1; i < Dat.C.size(); ++i) hull = hullBox(hull, Dat.C[i]);
+        IVec hull = Dat.C.front();
+        for (size_t i = 1; i < Dat.C.size(); ++i) hull = ec::hull(hull, Dat.C[i]);
         Dat.hull = hull;
     }
     double wmaxC = 0.0;
@@ -322,7 +316,7 @@ int main(int argc, char* argv[]) {
 
     if (output_mode >= 1) {
         std::cout << std::fixed << std::setprecision(6);
-        std::cout << "Hull(T=" << T << ")=" << Dat.hull << "\n"
+        std::cout << "Hull(T=" << T << ")=" << boxString(Dat.hull, 6) << "\n"
                   << "B1=" << midRadString(Dat.hull) << "\n"
                   << "wmax(B1)=" << wmax(Dat.hull) << "\n";
     }
@@ -348,21 +342,21 @@ int main(int argc, char* argv[]) {
         snap.erase(std::remove_if(snap.begin(), snap.end(),
                     [&](double s){ return s > T + 1e-14; }), snap.end());
 
-        std::vector<IVector> plotE0 = Dat.E0;
-        std::vector<IVector> plotE1 = Dat.C;
+        std::vector<IVec> plotE0 = Dat.E0;
+        std::vector<IVec> plotE1 = Dat.C;
         for (const auto& e0 : Dat.E0)
             for (double s : snap)
-                plotE1.push_back(stepBlohner(F, degree, s, e0));
+                plotE1.push_back(imageAt(eng, e0, s));
 
         if (n == 2) {
             std::vector<double> ct = snap;
             ct.push_back(T);
             for (int i = 0; i < 4; ++i) {
-                IVector corner(2);
-                corner[0] = (i & 1) ? interval(B[0].rightBound()) : interval(B[0].leftBound());
-                corner[1] = (i & 2) ? interval(B[1].rightBound()) : interval(B[1].leftBound());
+                IVec corner(2);
+                corner[0] = Interval((i & 1) ? B[0].hi : B[0].lo);
+                corner[1] = Interval((i & 2) ? B[1].hi : B[1].lo);
                 plotE0.push_back(corner);
-                for (double s : ct) plotE1.push_back(stepBlohner(F, degree, s, corner));
+                for (double s : ct) plotE1.push_back(imageAt(eng, corner, s));
             }
             saveConvexHull2D(Dat.E0, "convex_hull_E0.txt", chat);
         }
@@ -370,7 +364,7 @@ int main(int argc, char* argv[]) {
         saveBoxes(plotE1, "E_1.txt", chat);
     }
 
-    appendLog(mode == 0 ? "EndCover" : "Boundary", mode, method, stepB_type,
+    appendLog(mode == 0 ? "EndCover" : "Boundary", mode, method,
               eps0, order, T, n, B, Dat.hull, Dat.C.size(), elapsedSec);
     return 0;
 }

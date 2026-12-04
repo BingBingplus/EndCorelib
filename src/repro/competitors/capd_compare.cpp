@@ -24,7 +24,7 @@
 #include <vector>
 #include <stdexcept>
 
-#include "../../types.h"
+#include "../../tools/capd_util.h"
 #include "../../symparse.h"
 
 int main(int argc, char* argv[]) {

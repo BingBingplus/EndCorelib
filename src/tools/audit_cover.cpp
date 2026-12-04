@@ -27,7 +27,7 @@
 #include <string>
 #include <vector>
 
-#include "../types.h"
+#include "capd_util.h"
 #include "../symparse.h"
 
 static std::vector<IVector> readBoxes(const std::string& path, int n) {

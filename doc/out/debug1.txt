@@ -3,14 +3,16 @@ EndCorelib  mode=EndCover  method=tube  stepB=lohner  tubedegree=1  order=20  n=
          f  = (2*x-2*x*y, -y+x*y)
          B0 = {[0.9, 1.1],[2.9, 3.1]}   H=4   eps=0.5
      time    run depth  wmax(B) wmax(E_m) queue    done  outcome
-     0.8s      1     0  2.0e-01   4.1e-01     2   25.0%  resolved, E_0 -> 1.0e-01, 2 split off
-     1.0s      2     2  1.0e-01   2.4e-01     2   37.5%  resolved, E_0 -> 1.0e-01, 1 split off
-     1.1s      3     3  1.0e-01   2.6e-01     1   50.0%  resolved
-     1.3s      4     1  2.0e-01   3.9e-01     1   75.0%  resolved, E_0 -> 1.0e-01, 1 split off
-     1.4s      5     2  1.0e-01   4.6e-01     0  100.0%  resolved
-     1.4s  EndCover finished: 5 scaffolds processed, deepest level 3, #(C)=5
-time(ms)=1407
-Hull(T=4.000000)={[1.093289, 1.784663],[0.146599, 0.229647]}
-B1=(1.438976, 0.188123) +- (0.345687, 0.041524)
-wmax(B1)=0.691374
-#(C)=5  #E0=5  max_{B in C} wmax(B)=0.458567
+     0.0s      1     0  2.0e-01   1.8e-01     4    6.3%  resolved, m=13, E_0 -> 5.0e-02, 4 split off
+     0.0s      2     4  5.0e-02   1.8e-01     3   12.5%  resolved, m=13
+     0.0s      3     3  1.0e-01   1.7e-01     3   18.8%  resolved, m=13, E_0 -> 5.0e-02, 1 split off
+     0.0s      4     4  5.0e-02   1.7e-01     2   25.0%  resolved, m=13
+     0.0s      5     2  1.0e-01   4.9e-01     1   50.0%  resolved, m=13
+     0.0s      6     1  2.0e-01   4.5e-01     1   75.0%  resolved, m=13, E_0 -> 1.0e-01, 1 split off
+     0.1s      7     2  1.0e-01   4.3e-01     0  100.0%  resolved, m=13
+     0.1s  EndCover finished: 7 scaffolds processed, deepest level 4, #(C)=7
+time(ms)=48
+Hull(T=4.000000)={[1.105705, 1.761170],[0.148369, 0.234155]}
+B1=(1.433438, 0.191262) +- (0.327732, 0.042893)
+wmax(B1)=0.655465
+#(C)=7  #E0=7  max_{B in C} wmax(B)=0.494632

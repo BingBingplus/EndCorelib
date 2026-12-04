@@ -8,6 +8,6 @@ Usage: EndCorelib output_mode mode method stepB tubedegree n \
   output_mode 0=time 1=+hull 2=+counts 3=+E0/E1 files 4=+plot files
   mode        0=EndCover 1=Boundary
   method      0=tube (default) 1=bisect 2=splitonly
-  stepB       0=lohner 1=lohner+lognorm 2=lohnerHO+lognorm 3=lohnerHO
-  tubedegree  0 or 1: the Euler tube (the only one available)
-  debug       0=silent 1=per sub-box 2=+Refine passes 3=+stages (on stderr)
+  stepB       0 (Lohner's method)
+  tubedegree  0 or 1: the Euler tube
+  debug       0=silent 1=per scaffold 2=+Refine phases 3=+stages (on stderr)

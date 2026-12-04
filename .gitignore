@@ -10,8 +10,6 @@ config.mk
 /capdref.exe
 /EndCoreaudit
 /EndCoreaudit.exe
-/extras/moore_direct_test
-/extras/moore_endcover_direct
 build_cmake/
 *.o
 

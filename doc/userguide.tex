@@ -48,7 +48,7 @@
 \title{EndCorelib user guide\\[4pt]
        \large End covers for the initial value problem}
 \author{Bingwei Zhang \and Chee Yap}
-\date{November 2026}
+\date{December 2026}
 
 \begin{document}
 \maketitle
@@ -73,11 +73,10 @@ reached at time $H$. A set $C$ with this property is an \emph{$\eps$-cover}
 of the end set. The left inclusion says that no solution starting in $B_0$ is
 lost. The right one holds because every box of $C$ is at most $\eps$ wide and
 contains a point of the end set. All arithmetic is interval arithmetic with
-directed rounding, so the inclusions hold for the boxes the program prints,
-rounding errors included. If double precision runs out first, that is, if
-Refine has not reached $\eps$ when $E_0$ can no longer be halved, the wider
-box is kept, so that nothing is lost, and the program prints a note saying
-so.
+outward rounding, so the inclusions hold for the boxes the program prints,
+rounding errors included. If double precision runs out first, that is, if a
+box would have to be halved and none of its sides can be halved in double
+precision, the program stops and says so (Section~\ref{sec:fail}).
 
 With most validated solvers you learn the width of the result after the run.
 Here $\eps$ is an input: EndCorelib subdivides $B_0$ until every piece has an
@@ -92,12 +91,12 @@ Eijgenraam's example $x' = 0$, $y' = x^2$ with $x(0) \in [-1,1]$ and
 $y(0) = 0$. At $H = 1$ the end set is the arc $y = x^2$, $|x| \le 1$. Every
 convex set that contains the arc also contains $(0,1)$, the midpoint of its
 two end points, although no solution comes near that point. The cover for
-$\eps = 0.1$ has 40 boxes and follows the arc.
+$\eps = 0.1$ has 56 boxes and follows the arc.
 
 \begin{figure}[htb]
   \centering
   \includegraphics[width=0.62\textwidth]{fig/eijgenraam.pdf}
-  \caption{Eijgenraam's example at $H=1$: the $0.1$-cover (40 boxes), the
+  \caption{Eijgenraam's example at $H=1$: the $0.1$-cover (56 boxes), the
     end set $y = x^2$ (black) and the bounding box $B_1$ of the cover
     (dashed). The point $(0,1)$ lies in $B_1$ and in every convex enclosure
     of the arc. Data from \texttt{make run EG=src/examples/fig1Eijgenraam.mk}.}
@@ -122,58 +121,28 @@ Everything runs in IEEE double precision.
   \item GNU make and bash, for the Makefile and the scripts in
         \file{src/repro/} and \file{src/doc/}. CMake 3.16 or newer if you
         prefer the CMake build.
-  \item CAPD (\url{http://capd.ii.uj.edu.pl}), which supplies the interval
-        arithmetic and the Taylor coefficients of $f$.
   \item Optional: SymEngine, which multiplies out the right-hand side before
         it is evaluated (Section~\ref{sec:form}); Python~3 with matplotlib for
-        the plots; MATLAB for \file{src/tools/pendulum_ode45.m} only.
+        the plots; MATLAB for \file{src/tools/pendulum_ode45.m} only; CAPD
+        (\url{http://capd.ii.uj.edu.pl}) for the box-by-box check of
+        Section~\ref{sec:repro} and the reference integrator of
+        \file{repro/competitors/} only.
 \end{itemize}
 
-On Windows, install Cygwin with the packages \texttt{gcc-g++}, \texttt{make},
-\texttt{cmake} and \texttt{git}, and type every command of this guide in a
-Cygwin login shell. Build EndCorelib in the same shell that built CAPD. Inside
-Cygwin the Windows path \verb|C:\Users\you\CAPD| is written
-\file{/cygdrive/c/Users/you/CAPD}.
-
-\subsection{Building CAPD}
-
-Clone CAPD wherever you like and build it; you will need the path in the
-next step.
-\begin{Verbatim}
-cd ~
-git clone https://github.com/CAPDGroup/CAPD.git
-cd CAPD && mkdir build && cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release -DCAPD_BUILD_EXAMPLES=OFF -DCAPD_BUILD_TESTS=OFF
-make -j4
-\end{Verbatim}
-This leaves \file{libcapd.a} in \file{~/CAPD/build}. Running
-\verb|make install| is optional.
+The interval arithmetic, the Taylor coefficients of $f$ and Lohner's method
+are part of EndCorelib (\file{src/core/}), so the solver needs no other
+library. On Windows, install Cygwin with the packages \texttt{gcc-g++},
+\texttt{make}, \texttt{cmake} and \texttt{git}, and type every command of
+this guide in a Cygwin login shell; ready-made executables are in
+\file{bin/}.
 
 \subsection{Building EndCorelib}
 
-EndCorelib reads the location of CAPD from a file \file{config.mk} in its top
-directory. Copy the template and change its one active line to the absolute
-path of the directory you cloned CAPD into (the one that contains
-\file{capdDynSys/} and \file{build/}):
-\begin{Verbatim}
-cp config.mk.example config.mk
-# in config.mk:
-CAPD_MASTER := /home/you/CAPD
-\end{Verbatim}
-\file{config.mk} is ignored by git, so the path stays on your machine. You
-can also give the path on each call, \verb|make CAPD_MASTER=/home/you/CAPD|,
-or point at an installed CAPD with
-\verb|make CAPD_CONFIG=/usr/local/bin/capd-config|. If \texttt{capd-config}
-is on your \texttt{PATH}, a plain \texttt{make} finds it.
-
-Now run \texttt{make}. The first line it prints names the CAPD it uses and
-the last one is \texttt{Built EndCorelib}. If it says \texttt{CAPD not found},
-check that \file{build/libcapd.a} exists under the directory you gave. Three
-companion programs are built on request: \texttt{make EndCoretraj}, a
-validated trajectory printer used by \texttt{make verify};
-\texttt{make capdref}, the plain CAPD integrator behind the CAPD rows of the
-paper's Table~2; and \texttt{make EndCoreaudit}, the box-by-box check of
-Section~\ref{sec:repro}. \texttt{make tools} builds all three.
+Run \texttt{make} in the top directory. Nothing has to be configured. The
+first line it prints says whether SymEngine was found, and the last one is
+\texttt{Built EndCorelib}. \texttt{make EndCoretraj} builds the validated
+trajectory printer used by \texttt{make figure1} and \texttt{make verify};
+it needs nothing else either.
 
 There is also a CMake build:
 \begin{Verbatim}
@@ -182,22 +151,47 @@ cmake .. -DCMAKE_BUILD_TYPE=Release
 cmake --build . --parallel
 ctest
 \end{Verbatim}
-It uses \texttt{capd-config} when it finds one and otherwise downloads CAPD
-from GitHub and builds it first. SymEngine is used only with
-\verb|-DUSE_SYMENGINE=ON|. Both builds compile with
-\verb|-frounding-math|. Keep it: without it the compiler may assume
-round-to-nearest and break the directed rounding that every interval bound
-relies on.
+SymEngine is used only with \verb|-DUSE_SYMENGINE=ON|.
 
-CAPD can be built with the interval type of the filib library, which its
-CMake build does by default, or with its own interval type. EndCorelib uses
-only operations that both provide and compiles against either.
+Both builds compile with \verb|-ffp-contract=off|. Keep it: the interval
+arithmetic computes every bound in round-to-nearest and then moves it
+outward by one unit in the last place, which is valid only when every
+floating-point operation is carried out as written, without fused
+multiply-add.
+
+\subsection{The CAPD-based tools}
+
+Two programs use CAPD, independently of the solver: \texttt{EndCoreaudit},
+the box-by-box check of Section~\ref{sec:repro}, and \texttt{capdref}, the
+plain CAPD integrator behind the CAPD rows of the paper's Table~2. To build
+them, clone and build CAPD wherever you like:
+\begin{Verbatim}
+cd ~
+git clone https://github.com/CAPDGroup/CAPD.git
+cd CAPD && mkdir build && cd build
+cmake .. -DCMAKE_BUILD_TYPE=Release -DCAPD_BUILD_EXAMPLES=OFF -DCAPD_BUILD_TESTS=OFF
+make -j4
+\end{Verbatim}
+Then tell the Makefile where CAPD is, in a file \file{config.mk} in the top
+directory (the directory you cloned CAPD into, the one that contains
+\file{build/}):
+\begin{Verbatim}
+cp config.mk.example config.mk
+# in config.mk:
+CAPD_MASTER := /home/you/CAPD
+\end{Verbatim}
+and run \texttt{make tools}. \file{config.mk} is ignored by git, so the path
+stays on your machine. You can also give the path on each call,
+\verb|make tools CAPD_MASTER=/home/you/CAPD|, or point at an installed CAPD
+with \verb|make tools CAPD_CONFIG=/usr/local/bin/capd-config|; a
+\texttt{capd-config} on the \texttt{PATH} is found by itself. With CMake, add
+\verb|-DBUILD_CAPD_TOOLS=ON|.
 
 \subsection{Checking the build}
 
 \texttt{make check} runs 18 short computations and compares $B_1$, rounded to
 two decimals, and the number of boxes $\#(C)$ with stored values. It takes
-about fifteen seconds and should end like this:
+a few seconds and should end like this:
 \out[firstline=24]{out/check.txt}
 The stored values hold whether or not SymEngine was found
 (Section~\ref{sec:form} explains why that could matter).
@@ -219,7 +213,7 @@ from the top:
 \begin{description}[font=\ttfamily\mdseries,leftmargin=2em,style=nextline]
   \item[EndCorelib mode=\dots] the settings in force. The file says
         \texttt{tubedegree=0}, which selects the Euler tube, printed as
-        \texttt{tubedegree=1}.
+        \texttt{tubedegree=1}; \texttt{stepB=lohner} is Lohner's method.
   \item[f =] the right-hand side in the form in which it is evaluated
         (Section~\ref{sec:form}).
   \item[B0, H, eps] the initial box, the horizon and $\eps$.
@@ -234,8 +228,8 @@ from the top:
         the last number is the largest side among the boxes of $C$, which is
         at most $\eps$.
 \end{description}
-Here $C$ has 2 boxes, none wider than 0.998, and $B_1$ is 1.094 wide in $x$
-and 0.165 wide in $y$.
+Here $C$ has 4 boxes, none wider than 0.513, and $B_1$ is 0.726 wide in $x$
+and 0.091 wide in $y$.
 
 \subsection{The same run without make}
 
@@ -266,17 +260,16 @@ argument & meaning \\
 \texttt{method}       & the refinement operators Refine may use: 0
                         \texttt{tube}, 1 \texttt{bisect}, 2
                         \texttt{splitonly} \\
-\texttt{stepB}        & the one-step enclosure: 0 \texttt{lohner}, 1
-                        \texttt{lohner+lognorm}, 2 \texttt{lohnerHO+lognorm},
-                        3 \texttt{lohnerHO} \\
+\texttt{stepB}        & 0: Lohner's method, the StepB of the paper's
+                        Subsection 4.2; no other value is accepted \\
 \texttt{tubedegree}   & 0 or 1, both the Euler tube of the paper's
                         Section 5.2; no other value is accepted \\
 \texttt{n}            & the dimension $n$ \\
 \texttt{var\_1 \dots\ var\_n} & the names of the variables \\
 \texttt{f\_1 \dots\ f\_n}     & the right-hand sides (Section~\ref{sec:rhs}) \\
 \texttt{eps}          & the error bound $\eps > 0$ \\
-\texttt{order}        & the Taylor order of StepB, at least 3; the paper
-                        uses 20 \\
+\texttt{order}        & the Taylor order of StepA and StepB, at least 3;
+                        the paper uses 20 \\
 \texttt{T}            & the horizon $H > 0$ \\
 \texttt{debug}        & progress reports, 0 to 3 (Section~\ref{sec:debug}) \\
 \texttt{lo\_1 hi\_1 \dots\ lo\_n hi\_n} & the initial box $B_0$ \\
@@ -330,16 +323,17 @@ in the directory that holds them.
 \begin{figure}[htb]
   \centering
   \includegraphics[width=\textwidth]{fig/eg1_cover.pdf}
-  \caption{Eg1 with $\eps = 0.1$ and $H = 4$. Left: the 52 sub-boxes of
-    $B_0$ in \file{E0.txt}. Right: the 52 boxes of the cover $C$ in
+  \caption{Eg1 with $\eps = 0.1$ and $H = 4$. Left: the 108 sub-boxes of
+    $B_0$ in \file{E0.txt}. Right: the 108 boxes of the cover $C$ in
     \file{E1.txt} and their bounding box $B_1$ (dashed).}
   \label{fig:eg1}
 \end{figure}
 
-The 52 boxes of \file{E0.txt} tile $B_0$: 40 are squares of side 0.025, and
-12 are 0.05 wide in $x$ and 0.025 in $y$. Each is the $E_0$ of one scaffold,
-obtained from $B_0$ by \texttt{Split}, which halves a longest side, and line
-$k$ of \file{E1.txt} is its end-enclosure at $H$.
+The 108 boxes of \file{E0.txt} tile $B_0$: 80 are 0.0125 wide in $x$ and
+0.025 in $y$, 16 are 0.025 wide in $x$ and 0.0125 in $y$, 8 are squares of
+side 0.025, and 4 are 0.05 wide in $x$ and 0.025 in $y$. Each is the $E_0$
+of one scaffold, obtained from $B_0$ by \texttt{Split}, which halves a
+longest side, and line $k$ of \file{E1.txt} is its end-enclosure at $H$.
 
 % ---------------------------------------------------------------------------
 \section{A problem of your own}\label{sec:own}
@@ -360,14 +354,16 @@ other fields are the arguments of Table~\ref{tab:args}, and
 \out{out/pendulum.txt}
 Any field can be set on the command line without editing the file. Here
 $\eps$ is halved and the progress reports of Section~\ref{sec:debug} are
-switched on:
-\out{out/pendulum_debug.txt}
+switched on; the run begins
+\out[lastline=9]{out/pendulum_debug.txt}
+and ends
+\out[firstline=133]{out/pendulum_debug.txt}
 
 \subsection{Writing the right-hand side}\label{sec:rhs}
 
-An $f_i$ may use \verb|+ - * /|, parentheses, powers \verb|x^3|, and the
-functions \texttt{sin}, \texttt{cos}, \texttt{exp}, \texttt{log},
-\texttt{sqrt}, \texttt{sqr}, \texttt{atan}, \texttt{asin} and \texttt{acos}.
+An $f_i$ may use \verb|+ - * /|, parentheses, powers \verb|x^3|, the
+functions \texttt{sin}, \texttt{cos}, \texttt{tan}, \texttt{exp},
+\texttt{log}, \texttt{sqrt} and \texttt{sqr}, and the constant \texttt{pi}.
 A number directly followed by a name or an opening parenthesis is
 multiplied by it, so \verb|2x| is \verb|2*x| and \verb|(x+1)(y-1)| is
 \verb|(x+1)*(y-1)|; digits inside a name, as in \verb|x1| or \verb|k2a|,
@@ -379,14 +375,12 @@ shell would interpret,
 
 \subsection{Constants}\label{sec:const}
 
-A decimal constant such as \verb|0.2| is read as the double nearest to it
-and enters the computation as an interval of width zero. The cover is then
-rigorous for the system whose coefficient is that double, which differs from
-$0.2$ by about $10^{-17}$. If the coefficient is meant to be exactly $1/5$,
-write \verb|1/5|: a quotient is evaluated in interval arithmetic and its
-enclosure contains the exact value, and the same holds for \verb|8/3| in the
-Lorenz example. Constants in scientific notation are turned into such
-quotients, \verb|2e-1| into \verb|(2/10^1)|. The header of the run above
+A decimal constant such as \verb|0.2| enters the computation as an interval
+that contains the exact decimal value, so the cover is rigorous for the
+system with exactly that coefficient. A quotient such as \verb|1/5| or
+\verb|8/3| is evaluated in interval arithmetic and its enclosure contains
+the exact value as well. Constants in scientific notation are turned into
+such quotients, \verb|2e-1| into \verb|(2/10^1)|. The header of the run above
 shows the result:
 \out[firstline=2]{out/sci.txt}
 
@@ -399,21 +393,19 @@ multiplied out into a sum of monomials, so that \verb|(1-x^2)*y-x| becomes
 \verb|-x+y-x^2*y|. Without SymEngine it is evaluated as written. The
 \verb|f =| line of the output shows the form that was used.
 
-On Lorenz (Eg5) the difference shows in the work. Run to $H = 5$ with
-$\eps = 1$ and \texttt{stepB=0}, written as
+On Lorenz (Eg5) to $H = 5$ with $\eps = 1$, written as
 \verb|10*(y-x), x*(28-z)-y, x*y-8*z/3| and evaluated as written, EndCover
-split $B_0$ down to depth 7, processed 141 scaffolds and returned 103 boxes.
-Multiplied out, it stopped at depth 6 after 95 scaffolds and 64 boxes. The
-files in \file{src/examples/} and the scripts in \file{src/repro/} therefore
-spell out the multiplied-out form.
-That is also the form the numbers of the paper were computed from, so these
-files give the same results in builds with and without SymEngine.
+returned 256 boxes with $\wmax(B_1) = 0.576$; multiplied out, 256 boxes
+with $\wmax(B_1) = 0.581$. The files in \file{src/examples/} and the scripts
+in \file{src/repro/} spell out the multiplied-out form. That is also the form
+the numbers of the paper were computed from, so these files give the same
+results in builds with and without SymEngine.
 
 \subsection{Mistakes in the input}
 
 A wrong argument count, a negative $\eps$ or a box with \verb|lo > hi| stops
 the program with \texttt{Argument error} and the usage summary. A right-hand
-side that cannot be read is reported with the map string the parser was
+side that cannot be read is reported with the expression the parser was
 given; here \verb|Y| should have been \verb|y|:
 \out{out/parse_error.txt}
 Both cases end with exit status 2.
@@ -432,10 +424,9 @@ is finished. The \texttt{debug} argument switches on progress reports:
 \midrule
 0 & none \\
 1 & one line for every scaffold that EndCover has taken from its queue \\
-2 & also one line for every scaffold laid out to the horizon and for every
-    pass of Refine \\
-3 & also one line for every stage appended by Extend, and the containment
-    self-checks, which should never fire \\
+2 & also one line for every phase of Refine (one pass of its while-loop),
+    and a summary of the work at the end \\
+3 & also one line for every stage appended by Extend \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -460,61 +451,57 @@ finished:
   \item[wmax(E\_m)] the width of its end-enclosure at $H$.
   \item[queue] the scaffolds still waiting.
   \item[done] the share of $B_0$, by volume, that the cover already covers.
-  \item[outcome] \texttt{resolved}: the scaffold reached $H$ with an
-        end-enclosure at most $\eps$ wide, which goes into $C$.
-        \texttt{resolved, E\_0 -> w, k split off}: on the way Refine called
+  \item[outcome] \texttt{resolved, m=13}: the scaffold reached $H$ in 13
+        stages with an end-enclosure at most $\eps$ wide, which goes into
+        $C$. \texttt{E\_0 -> w, k split off}: on the way Refine called
         \texttt{Split} $k$ times, so $E_0$ ended at width $w$, and the $k$
         halves split off went into the queue as new scaffolds.
-        \texttt{split:} the scaffold could not be carried to the
-        horizon, for the reason given, and its initial box was split in two
+        \texttt{split:} the scaffold could not be carried to the horizon,
+        for the reason given, and its initial box was split in two
         (Section~\ref{sec:fail}).
 \end{description}
 EndCover always takes the scaffold queued last, so it works depth first. In
-this run Refine split $E_0$ twice in run 1, first along $x$ and then along
-$y$, and the two halves it split off became runs 4 and 2. Run 2 split once
-more, and its half became run 3; run 4 split once, and its half became
-run 5. The five end-enclosures form $C$, and the five final $E_0$ tile
-$B_0$: three squares of side 0.1 and two rectangles of 0.05 by 0.1.
+this run Refine split the $E_0$ of run 1 four times, alternately along $x$
+and $y$, and the four halves it split off became runs 6, 5, 3 and 2. Runs 3
+and 6 split once each; their halves became runs 4 and 7. The seven
+end-enclosures form $C$, and the seven final $E_0$ tile $B_0$: four squares
+of side 0.05 and three squares of side 0.1.
 
 \subsection{Inside one scaffold}
 
-At \texttt{debug=2} each scaffold also shows how it was built and refined:
-\out[lastline=14]{out/debug2.txt}
-\texttt{scaffold laid out} means that Extend has reached $t = H$ in $m$
-stages; the widths of $E_0$ and of the end-enclosure $E_m$ follow. Each
-\texttt{Refine pass} line reports one pass of the main loop of Refine:
-the new widths of $E_m$ and $E_0$; \texttt{mu\_max}, the logarithmic-norm
-bound that enters the tests (5.4) and (5.5); the number of stages $m$; how
-many stages \texttt{Bisect} refined in this pass; how many stages are frozen
-by (5.4); and how many times \texttt{Split} halved $E_0$. For run 1, Extend
-reached $H = 4$ in 55 stages with an end-enclosure 6.3 wide. Each of the two
-passes of Refine bisected all 55 stages and split once, which brought $E_m$
-down to 0.80 and then to 0.41, below $\eps = 0.5$. Each half that
-\texttt{Split} gives away starts a scaffold of its own, laid out from $t = 0$:
-run 2, the half split off in the second pass, reached $H$ in 44 stages with
-an end-enclosure 0.52 wide, and one pass of Refine brought it to 0.24. Run 3
-was within $\eps$ as soon as it reached $H$, so Refine had nothing to do.
+At \texttt{debug=2} every phase of Refine also gets a line:
+\out{out/debug2.txt}
+A \texttt{Refine phase} line reports one pass of the while-loop of Refine:
+the widths of $E_m$ and $E_0$ at the end of the phase; \texttt{mu\_max}, the
+logarithmic-norm bound that enters the tests (5.4) and (5.5); the number of
+stages $m$; how many stages are frozen by (5.4); and how many times
+\texttt{Split} halved $E_0$. Refine runs a phase only while the scaffold is
+not $\eps$-small, so most calls of Refine report nothing. Run 1 needed four
+phases. When Extend had appended the tenth stage, its end-enclosure was 0.57
+wide, more than $\eps = 0.5$: the first phase refined the stages and split
+$E_0$; the scaffold, computed again from the smaller $E_0$, had an
+end-enclosure 0.24 wide, and the test (5.5) of the second phase split $E_0$
+once more. At the thirteenth stage, at $H = 4$, two more phases followed in
+the same way. The last line sums up the work of the run.
 
 At \texttt{debug=3} every stage appears as Extend appends it, with its end
 time $t_i$, its length $h$ and its end-enclosure $E_i$:
-\out[lastline=12]{out/debug3.txt}
-Short stages mark the parts of $[0,H]$ where StepA or the error control of
-StepB allowed only small steps.
+\out[lastline=16]{out/debug3.txt}
+Short stages mark the parts of $[0,H]$ where StepA allowed only small
+steps.
 
 \subsection{A long run}
 
 Lorenz (Eg5) to $H = 5$ with $\eps = 1$, from the \file{.mk} file, begins
-\out[lastline=10]{out/lorenz_T5.txt}
+\out[lastline=9]{out/lorenz_T5.txt}
 and ends
-\out[firstline=96]{out/lorenz_T5.txt}
-The scaffold of $B_0$ could not be carried past $t = 3.79$ and those of its
-halves past $t = 3.95$; the boxes of depths 2, 3 and 4 got to $t = 4.43$,
-$4.65$ and $4.69$. The 32 boxes of depth 5 reached $H = 5$, Refine split each
-of them once more, and the 64 end-enclosures, all from boxes of depth 6, form
-$C$; a scaffold that was split in two contributes nothing. The
-\texttt{done} column moves by $1/64 \approx 1.6\%$ with each resolved
-scaffold, so after a few minutes of a long run it tells you roughly how much
-longer to wait.
+\out[firstline=256]{out/lorenz_T5.txt}
+The scaffold of $B_0$ reached $H = 5$ in 63 stages; on the way Refine split
+its $E_0$ eight times, and the eight halves it split off, of depths 1 to 8,
+were carried to $H$ as scaffolds of their own, splitting in turn. All 256
+boxes of $C$ come from sub-boxes of depth 8. The \texttt{done} column grows
+by $1/256 \approx 0.4\%$ for every box, so after a few minutes of a long run
+it tells you roughly how much longer to wait.
 
 % ---------------------------------------------------------------------------
 \section{Choosing the options}\label{sec:options}
@@ -524,17 +511,14 @@ The inputs that decide what you get are $\eps$ and $H$. The other options
 decide how the work is done, and on the problems of the paper most of them
 change the time much more than the result. Every run below starts from the
 settings of the example files
-(\texttt{mode=0}, \texttt{method=0}, \texttt{stepB=0}, \texttt{tubedegree=0},
+(\texttt{mode=0}, \texttt{method=0}, \texttt{tubedegree=0},
 \texttt{order=20}), changes one option, and runs the problem to the longer
 horizon of the paper's Table~2. The runs come from
-\file{src/doc/compare_options.sh}, five or six at a time on an Intel Core
-i7-13700HX,
+\file{src/doc/compare_options.sh}, six at a time on an Intel Core i7-13700HX,
 and \file{src/doc/make_tables.py} turned them into the tables, so both can be
-regenerated. Times are wall-clock seconds. A run that was still going after
-ten minutes was stopped; its cell shows $>$600 and has no result. Running
-several at a time makes the times less precise, so read only the larger
-differences in the tables, and compare times within a table rather than
-with your own machine. The last table was measured two runs at a time.
+regenerated. Times are wall-clock seconds. Running several at a time makes
+the times less precise, so read only the larger differences in the tables,
+and compare times within a table rather than with your own machine.
 
 \subsection{The error bound}
 
@@ -546,92 +530,64 @@ with your own machine. The last table was measured two runs at a time.
 \input{out/table_eps.tex}
 \end{table}
 
-Going from $\eps = 1$ to $\eps = 0.5$ increased the number of boxes by at
-most 60\%, and left it unchanged on FitzHugh-Nagumo, Lorenz and R\"ossler
-(Table~\ref{tab:eps}). From 0.5 to 0.1 the number of boxes grew by a factor
-of 3 to 11 where the runs finished, and the time by a factor of up to 35;
-Lorenz and R\"ossler did not finish within ten minutes, although R\"ossler
-took 537 seconds when it ran two at a time (Table~\ref{tab:combo}).
-R\"ossler is also the extreme case at the other end: without any
-subdivision its end-enclosure is 0.495 wide, so $\eps = 0.5$ takes 0.3
-seconds. Every split halves one side of a box, so the cost
-depends on how far $\eps$ lies below the width of the undivided
+Going from $\eps = 1$ to $\eps = 0.5$ doubled or tripled the number of boxes
+on the first three problems, multiplied it by 8 on Lorenz, and left one box
+on FitzHugh-Nagumo and R\"ossler (Table~\ref{tab:eps}). From 0.5 to 0.1 the
+number of boxes grew by a factor of 7 to 32 on Lotka-Volterra, Van der Pol,
+the quadratic system and Lorenz, and the time by a factor of up to 26;
+Lorenz took 101 seconds. Without any subdivision the end-enclosures of
+FitzHugh-Nagumo and R\"ossler are 0.19 and 0.49 wide, so $\eps = 0.5$ needs
+one box; $\eps = 0.1$ needs 20 and 300. Every split halves one side of a box,
+so the cost depends on how far $\eps$ lies below the width of the undivided
 end-enclosure. Start with a generous $\eps$, look at $\#(C)$ and the time,
 and lower it in steps.
 
 \subsection{The horizon}
 
 The horizon sets how far the end set has spread by the time the cover is
-taken. For Lotka-Volterra with $\eps = 0.1$ the cover has 52 boxes at
-$H = 4$ (Section~\ref{sec:first}) and 274 at $H = 5.5$. For a chaotic system the
-horizon also decides whether a run can finish at all, because every level
-of splitting doubles the work and gains only a fixed amount of time; Section~\ref{sec:fail} shows how to read that amount off the
-progress report.
-
-\subsection{The enclosure step: \texttt{stepB}}
-
-\begin{table}[htb]
-\centering\small
-\caption{The four StepB variants: time and $\wmax(B_1)$.}
-\label{tab:stepB}
-\input{out/table_stepB.tex}
-\end{table}
-
-Variants 1 and 2 intersect each enclosure with the ball of the paper's
-Lemma 2.1, and variants 2 and 3 use Lohner's method with a higher-order a
-priori enclosure. In every row of Table~\ref{tab:stepB} in which both
-finished, variant 1 returned the cover of variant 0, and variant 3 that of
-variant 2, with the same number of boxes and the same $B_1$: the ball
-narrowed nothing. It did cost time, a factor of 1.5 to 2.1 for variant 1
-over variant 0 and of 2 to 5 for variant 2 over variant 3.
-
-That leaves variants 0 and 3. Variant 3 was the faster one in every row in
-which both finished, by a factor between 1.4 and 12, and it also finished
-R\"ossler at $\eps = 0.1$. Its $B_1$ was narrower in every row but one, by
-up to 21\% (Lorenz at $\eps = 0.5$), and 1.6\% wider on FitzHugh-Nagumo at
-$\eps = 0.1$. On Lorenz to $H = 5$ with $\eps = 1$ variant 3 took 111
-seconds and variant 0 took 450, for the same 64 boxes, and the hull of
-variant 3 was 16\% narrower.
-Variant 0 is the setting of the paper's
-experiments and of the example files; for a new problem, try variant 3
-first.
+taken. For Lotka-Volterra with $\eps = 0.1$ the cover has 108 boxes at
+$H = 4$ (Section~\ref{sec:first}) and 1368 at $H = 5.5$. Refine keeps the
+scaffold $\eps$-small at every stage, not only at $H$, so for a chaotic
+system every further unit of time costs more splitting;
+Section~\ref{sec:fail} shows how far double precision carries it.
 
 \subsection{The refinement operators: \texttt{method}}
 
 \begin{table}[htb]
 \centering\small
-\caption{The three refinement strategies: time and $\wmax(B_1)$.}
+\caption{The three refinement strategies: time, number of boxes and
+  $\wmax(B_1)$.}
 \label{tab:method}
 \input{out/table_method.tex}
 \end{table}
 
-Method 2 was the fastest in every row of Table~\ref{tab:method} but
-Lotka-Volterra at $\eps = 0.5$, by up to a factor of 17 at $\eps = 0.1$, and
-the only strategy that finished Lorenz at $\eps = 0.1$. It paid for this
-with a few more boxes in some rows and a $B_1$ up to 3.5\% wider. Method 1,
-Bisect without the tube, was faster than method 0 in all but one row, by up
-to a factor of 3.4, and it finished R\"ossler at $\eps = 0.1$, which method 0
-did not; its $B_1$ was that of method 0 to within 0.2\%, except on Lorenz at
-$\eps = 0.5$, where it was 4\% wider. Method 0 is Refine as the paper states it, and the setting of its
-experiments; use method 2 when time matters.
+Method 1, \texttt{Bisect} without the tube, returned the cover of method 0
+in every row of Table~\ref{tab:method}, in about the same time. Method 2,
+\texttt{Split} alone, was 1.4 to 2.9 times faster than method 0 in every row
+that took more than a tenth of a second, with fewer boxes. Its $B_1$ was
+within 0.7\% of that of method 0 at $\eps = 0.1$ and up to 50\% wider at
+$\eps = 0.5$ (Lorenz: 0.207 against 0.138). Method 0 is Refine as the paper
+states it, and the setting of its experiments; use method 2 when time
+matters more than the width of $B_1$.
 
 \subsection{The Taylor order}
 
 \begin{table}[htb]
 \centering\small
-\caption{The Taylor order of StepB: time and $\wmax(B_1)$.}
+\caption{The Taylor order of StepA and StepB: time and $\wmax(B_1)$.}
 \label{tab:order}
 \input{out/table_order.tex}
 \end{table}
 
-The order changes the step sizes, and with them the whole run, in ways that
-are hard to predict (Table~\ref{tab:order}). Order 20, the paper's value and
-the one in the example files, was the fastest in every row. The other
-orders often returned a narrower hull: on Lorenz orders 10, 15 and 30 gave
-one 12\% to 22\% narrower, at 1.7 to 4.4 times the time; on Lotka-Volterra
-order 15 one 5\% narrower, at 1.3 times the time, while order 30 gave one
-7\% wider; and on R\"ossler every other order one 1\% to 2.5\% narrower. Keep
-20 unless the hull matters more than the time.
+The order changes the step sizes, and with them the whole run
+(Table~\ref{tab:order}). Order 20, the paper's value and the one in the
+example files, was the fastest on Lorenz and close to the fastest on
+Lotka-Volterra, where order 15 took 1.7 seconds against 2.1. The hull moved
+less predictably: on Lotka-Volterra order 30 gave one 3\% narrower than order
+20, at 1.8 times the time, and orders 10 and 15 one 5\% to 6\% wider; on
+Lorenz order 15 gave one 6\% narrower and order 10 one 77\% wider; on
+R\"ossler the hull narrowed slightly with lower orders, by 3\% from order 20
+to order 10. Keep 20 unless the hull matters more than the time.
 
 \subsection{Boundary mode}
 
@@ -648,34 +604,27 @@ the four edges in two dimensions, the $2n$ faces in $n$ dimensions. The flow
 maps the boundary of $B_0$ onto the boundary of the end set, so the bounding
 box $B_1$ of this cover encloses $\End(B_0,H)$ as well; the boxes themselves
 do not cover the interior of the end set. In Table~\ref{tab:mode} boundary
-mode was faster wherever both modes finished, by a factor of up to 10, and
-it finished R\"ossler in 325 seconds, where EndCover was stopped after ten
-minutes. It
-needed fewer boxes except on FitzHugh-Nagumo, and its $B_1$ was within
-0.9\% of the one EndCover found, and 2\% narrower on FitzHugh-Nagumo. On
-Lorenz neither mode finished. Use it when $B_1$ is all you need.
+mode was faster on every problem, by a factor of 2 to 9.5, and needed fewer
+boxes. Its $B_1$ was within 1.4\% of the one EndCover found: narrower on Van
+der Pol and the quadratic system, wider on the other four. Use it when $B_1$
+is all you need.
 
 \subsection{The remaining options}
 
-\texttt{tubedegree} has one meaningful value: 0 and 1 both select the Euler
-tube of the paper's Section 5.2, and the program refuses anything else.
-\texttt{output\_mode=2} is right for most runs; level 3 writes the box files
-and level 4 also computes, for every sub-box of $B_0$, its images at
-$t = 0.1$, $0.4$ and $0.7$ (those not beyond $H$), which costs one more
-integration from each sub-box for each of these times. \texttt{debug=1} prints a line per scaffold and costs nothing you
-would notice, so it is worth switching on for anything that runs longer than
-a minute; levels 2 and 3 write far more and are meant for looking into one
+\texttt{stepB} has one value: 0, Lohner's method, which keeps the set in a
+moving frame from step to step and continues from it across the stages of a
+scaffold. \texttt{tubedegree} has one meaningful value as well: 0 and 1 both
+select the Euler tube of the paper's Section 5.2, and the program refuses
+anything else. \texttt{output\_mode=2} is right for most runs; level 3 writes
+the box files and level 4 also computes, for every sub-box of $B_0$, its
+images at $t = 0.1$, $0.4$ and $0.7$ (those not beyond $H$), which costs one
+more integration from each sub-box for each of these times.
+\texttt{debug=1} prints a line per scaffold and costs nothing you would
+notice, so it is worth switching on for anything that runs longer than a
+minute; levels 2 and 3 write far more and are meant for looking into one
 scaffold.
 
 \subsection{In short}
-
-\begin{table}[htb]
-\centering\small
-\caption{The settings of the example files against \texttt{method=2} with
-  \texttt{stepB=3}.}
-\label{tab:combo}
-\input{out/table_combo.tex}
-\end{table}
 
 \begin{itemize}
   \item Choose $\eps$ and $H$ first. They decide the result and most of the
@@ -684,17 +633,14 @@ scaffold.
   \item Switch on \texttt{debug=1} for anything that runs longer than a
         minute.
   \item The example files use the settings of the paper's experiments,
-        \texttt{method=0}, \texttt{stepB=0} and \texttt{order=20}; keep them
-        when you compare with the paper's tables.
-  \item For speed, use \texttt{method=2} and \texttt{stepB=3}. Run together
-        (Table~\ref{tab:combo}), they finished every problem within a
-        minute, also Lorenz at $\eps = 0.1$, which the settings of the
-        example files did not finish within ten minutes, and were 4 to 33
-        times faster on the others. Their $B_1$ was at most 1.7\% wider than
-        the one of the example settings, and 13\% narrower on Lorenz to
-        $H = 5$ at $\eps = 1$.
+        \texttt{method=0} and \texttt{order=20}; keep them when you compare
+        with the paper's tables.
+  \item For speed, use \texttt{method=2}. In Table~\ref{tab:method} it was
+        1.4 to 2.9 times faster than \texttt{method=0} on every run that took
+        more than a tenth of a second, and its $B_1$ was within 0.7\% at
+        $\eps = 0.1$.
   \item Write the right-hand side multiplied out, or build with SymEngine
-        (Section~\ref{sec:form}).
+        (Section~\ref{sec:form}), to get the numbers of the paper.
   \item Use \texttt{mode=1} only when $B_1$ is all you need.
 \end{itemize}
 
@@ -702,13 +648,14 @@ scaffold.
 \section{When a run stops}\label{sec:fail}
 % ---------------------------------------------------------------------------
 
-When a scaffold cannot be carried to $H$, typically because StepB cannot find
-a step for an enclosure that has grown too wide, EndCover splits its initial
+When a scaffold cannot be carried to $H$, typically because StepB cannot
+advance an enclosure that has grown too wide, EndCover splits its initial
 box in two along a longest side and goes on with the halves; with
 \texttt{debug=1} such a scaffold shows up as \texttt{split:} followed by the
 reason and the time reached. A smaller box has a narrower enclosure, so the
 halves usually get further. The run stops only when double precision is
-exhausted, that is, when such a box can no longer be halved.
+exhausted, that is, when a box would have to be halved and none of its sides
+can be halved in double precision.
 
 \begin{center}\small
 \begin{tabular}{p{0.42\textwidth}p{0.5\textwidth}}
@@ -719,12 +666,11 @@ message & meaning and remedy \\
   an argument is missing or out of range; the message says which \\
 \texttt{Cannot read the right-hand side \dots}, exit status 2 &
   the parser rejected an $f_i$ (Section~\ref{sec:rhs}) \\
-\texttt{[EndCover stopped] double precision exhausted \dots\ cannot be
-  halved in double precision. Try a smaller T.}, exit status 3 &
-  a scaffold could not be carried to $H$ and its initial box cannot be
-  halved in double precision. Lower $T$; see the example below \\
-\texttt{[EndCover stopped] EndCover: exceeded maxSplits \dots}, exit status 3 &
-  more than two million splits; raise $\eps$ or lower $T$ \\
+\texttt{[EndCover stopped] double precision exhausted \dots\ Try a smaller
+  T.}, exit status 3 &
+  a box of the subdivision of $B_0$ would have to be halved and cannot be
+  halved in double precision. Lower $T$ or raise $\eps$; see the example
+  below \\
 \texttt{[Boundary stopped] \dots}, exit status 3 &
   the same for \texttt{mode=1} \\
 \bottomrule
@@ -732,31 +678,28 @@ message & meaning and remedy \\
 \end{center}
 
 With chaotic systems double precision is what runs out. Lorenz from the box
-of Eg5 to $H = 100$, with \texttt{stepB=3} and \texttt{debug=1}, starts
-\out[lastline=8]{out/lorenz_T100.txt}
-and ends
-\out[firstline=124]{out/lorenz_T100.txt}
-No scaffold reaches $H$, so EndCover splits each box and goes on with its
-lower half, one level deeper each time; three levels halve every side once.
-$B_0$ got to $t = 3.83$ and the box of depth 3 to $t = 4.68$. Up to depth 90
-every three levels bought 0.72 time units on average, close to
-$\ln 2 / 0.906 \approx 0.765$, where $0.906$ is the largest Lyapunov exponent
-of the Lorenz system; the box of depth 60, a million times narrower than
-$B_0$, got to $t = 16.86$. From depth 96 on the times stay between
-$t = 26.40$ and $26.78$: at order 20 and in double precision the enclosure of
-a single solution cannot be carried further, whatever $\eps$ is. At depth 121
-no side of the box can be halved in double precision, and the program stops,
-after about four minutes.
+of Eg5 to $H = 100$ with \texttt{debug=1}:
+\out{out/lorenz_T100.txt}
+The first scaffold was carried to $t = 24.05$. To keep it $\eps$-small on
+the way, Refine split its $E_0$ 95 times, and every split left one half in
+the queue. There StepB could not advance the enclosure any further, so
+EndCover halved what was left of $E_0$ and went on with the halves: run 2,
+of depth 96 and width $4.7\cdot 10^{-13}$, got to $t = 24.91$. The scaffold
+after it reached about the same time, and there its end-enclosure stayed
+wider than $\eps$ however often Refine split $E_0$, until $E_0$ was a few
+units in the last place wide and could not be halved in double precision:
+the run stopped, after about ten seconds.
 
-Long before that limit the cost becomes the problem, and the progress
-report lets you estimate it. Write $t_d$ for the time that boxes of depth $d$
-reach; in this run $t_0 = 3.83$, $t_3 = 4.68$, $t_6 = 5.46$, $t_9 = 6.17$ and
-$t_{12} = 6.86$. Covering $B_0$ to the horizon $H$ needs boxes of a depth $d$
-with $t_d \ge H$, and there are $2^d$ of them. For Lorenz that means depth 6
-and 64 boxes for $H = 5$ (the run of Section~\ref{sec:debug}), presumably 512
-for $H = 6$, and eight times more for every further 0.72 time units. A run
-whose scaffolds stop at about the same time while the depth keeps growing has
-met the precision limit; lower $H$.
+Three splits halve every side of $E_0$ once, and each such halving carried
+the first scaffold 0.76 time units further ($24.05$ over $95/3$ halvings),
+close to $\ln 2 / 0.906 \approx 0.765$, where $0.906$ is the largest
+Lyapunov exponent of the Lorenz system. At order 20 and in double precision
+no box of initial values of Eg5, however small, can be carried much beyond
+$t \approx 25$, whatever $\eps$ is. Long before that limit the cost becomes
+the problem: for Lorenz every further 0.76 time units needs boxes half as
+wide in every direction, eight times as many. A run whose scaffolds stop at
+about the same time while the depth keeps growing has met the precision
+limit; lower $H$.
 
 % ---------------------------------------------------------------------------
 \section{Reproducing the paper}\label{sec:repro}
@@ -774,7 +717,7 @@ make audit       # every box of a cover checked against its own sub-box
 \end{Verbatim}
 \texttt{make table2} writes \file{repro/out/table2.txt} and
 \file{repro/out/table2.tex}. The variables \texttt{EPS}, \texttt{METHOD} and
-\texttt{STEPB} change its settings, and \verb|bash src/repro/table2.sh eg1 eg5|
+\texttt{ORDER} change its settings, and \verb|bash src/repro/table2.sh eg1 eg5|
 restricts it to some of the problems. \texttt{make compare} reads
 \file{repro/table2_paper.txt}, which holds the table as printed, and marks
 every cell that differs. Timings depend on the machine; the paper's were
@@ -783,20 +726,22 @@ timings in this guide.
 
 \texttt{make figure1} computes Eijgenraam's example for $\eps = 0.3$, $0.1$
 and $0.02$ and the pendulum trajectories of the top row;
-\texttt{make figure4} writes \file{E0.txt} and \file{E1.txt} for each problem
-into \file{repro/out/fig4/}. The scripts \file{src/tools/plot_eijgenraam.py},
-\file{src/tools/plot_pendulum.py} and \file{src/tools/plot_boxes.py} draw them; the
-README gives the exact commands.
+\texttt{make figure4} writes \file{E0.txt} and \file{E1.txt} for the six
+cases of the figure into \file{repro/out/fig4/}. The scripts
+\file{src/tools/plot_eijgenraam.py}, \file{src/tools/plot_pendulum.py} and
+\file{src/tools/plot_boxes.py} draw them; the README gives the exact
+commands.
 
 \texttt{make verify} takes a grid of sample points of $B_0$ for each problem,
 encloses the solution through each point with \texttt{EndCoretraj}, and checks
 that every such enclosure lies inside some box of $C$. This tests the left
 inclusion of \eqref{eq:cover}, that nothing is lost. It does not test the
 right one, so a box of $C$ that is far from the end set would pass.
-\texttt{make audit} checks the cover box by box: for every line $k$ of
-\file{E0.txt} it encloses the solutions through the centre and the corners of
-that sub-box and checks that each enclosure meets line $k$ of \file{E1.txt}.
-A box that fails cannot be an end-enclosure of its sub-box:
+\texttt{make audit} checks the cover box by box, with CAPD and independently
+of EndCorelib: for every line $k$ of \file{E0.txt} it encloses the
+solutions through the centre and the corners of that sub-box and checks
+that each enclosure meets line $k$ of \file{E1.txt}. A box that fails cannot
+be an end-enclosure of its sub-box:
 \out{out/audit.txt}
 
 % ---------------------------------------------------------------------------
@@ -815,19 +760,24 @@ describes every function.
 \toprule
 file & contents & paper \\
 \midrule
-\file{types.h}       & boxes, $\wmax$, midpoints, the logarithmic norm,
-                       \texttt{Scaffold}, \texttt{MiniScaffold} & 2.1, 2.4, 3.2, 5.1 \\
-\file{stepAB.h}      & StepA, the four StepB variants, $h_{\mathrm{euler}}$,
-                       and \texttt{SolutionChain}, which carries one Lohner
-                       doubleton along a scaffold & 4.1, 4.2, (2.2), (2.6) \\
-\file{extend.h}      & Extend: append one stage; \texttt{ExtendToHorizon},
-                       \texttt{RebuildScaffold} & 4, 3.3 \\
-\file{refine.h}      & Refine and its operators: \texttt{Evaluate},
-                       \texttt{Bisect}, \texttt{EulerTube}, \texttt{Split},
-                       and the tests (5.4) to (5.6) & 5 \\
+\file{core/interval.h} & interval arithmetic with outward rounding,
+                       interval vectors and matrices & 2.1 \\
+\file{core/expr.h}   & the right-hand side, parsed into an evaluation tape & \\
+\file{core/taylor.h} & the Taylor coefficients $f^{[i]}$ and their
+                       Jacobians & 2.2 \\
+\file{core/lohner.h} & Lohner's method on a doubleton; the
+                       logarithmic-norm bound & 2.4, 4.2 \\
+\file{stepAB.h}      & StepA, admissibility, full enclosures, the
+                       tightening of StepB by Lemma 2.1,
+                       $h_{\mathrm{euler}}$ & 4.1, 4.2, (2.2), (2.6) \\
+\file{types.h}       & \texttt{Scaffold}, \texttt{MiniScaffold},
+                       \texttt{Init} & 3.2, 5.1 \\
+\file{extend.h}      & Extend: append one stage & 4 \\
+\file{refine.h}      & Refine and its operators: \texttt{Bisect},
+                       \texttt{EulerTube}, \texttt{Split}, and the tests
+                       (5.4) to (5.6) & 5 \\
 \file{endcover.h}    & EndCover: the queue of scaffolds & 3.3 \\
-\file{boundary.h}    & \texttt{runScaffold}, which runs Extend and Refine for
-                       one scaffold, and the Boundary mode & 3.3 \\
+\file{boundary.h}    & the Boundary mode & \\
 \file{progress.h}    & the progress reports of Section~\ref{sec:debug} & \\
 \file{symparse.h}    & clean-up of the right-hand side
                        (Section~\ref{sec:rhs}) & \\
@@ -837,23 +787,23 @@ file & contents & paper \\
 \end{table}
 
 A run of \texttt{mode=0} goes through the files in this order.
-\texttt{main} reads the arguments and calls \texttt{EndCover} with $B_0$.
-EndCover keeps a queue of scaffolds, starting with $\mathrm{Init}(B_0)$, and
-calls \texttt{runScaffold} for each. \texttt{runScaffold} lays out a new
-scaffold to $t = H$ with \texttt{ExtendToHorizon}, one stage per call of
-Extend, and then calls Refine. Each stage takes one step of StepB along a
-\texttt{SolutionChain}, whose length StepA bounds. Refine uses
-\texttt{Bisect}, \texttt{EulerTube} and \texttt{Split} as \texttt{method}
-allows and walks the chain again with \texttt{Evaluate} after each change.
-\texttt{Split} halves $E_0$ along a longest side: the scaffold goes on with
-one half, and the other half goes into the queue as the initial box of a new
-scaffold. When Refine returns, the end-enclosure of the scaffold goes into
-$C$.
-Names in the code follow the paper: \texttt{S.E}, \texttt{S.F},
-\texttt{S.G} and \texttt{S.t} are the components of a scaffold
-$S = (t, E, F, G)$, \texttt{eps0} is $\eps_0$, and the tests (5.4), (5.5) and
-(5.6) are \texttt{StageFreeze}, \texttt{NeedSplit} and
-\texttt{CanTerminate}.
+\texttt{main} reads the arguments, builds the vector field and calls
+\texttt{EndCover} with $B_0$. EndCover keeps a queue of scaffolds, starting
+with $\mathrm{Init}(B_0)$, and for each scaffold calls Refine, then Extend
+and Refine in turn until the scaffold reaches $H$: the refine-before-extend
+principle of the paper. Extend appends one stage: StepA bounds its length,
+and StepB, Lohner's method, continues the Lohner set that the scaffold
+stores at its last time. Refine uses \texttt{Bisect}, \texttt{EulerTube}
+and \texttt{Split} as \texttt{method} allows; a refined stage is computed
+again by Lohner steps from the set stored at its start, with the boxes at
+the mini-step ends taken from the same steps. \texttt{Split} halves $E_0$
+along a longest side: the scaffold goes on with one half, and a clone with
+the other half goes into the queue. When the scaffold reaches $H$
+$\eps$-small, its end-enclosure goes into $C$. Names in the code follow the
+paper: \texttt{S.E}, \texttt{S.F}, \texttt{S.G} and \texttt{S.t} are the
+components of a scaffold $S = (t, E, F, G)$, \texttt{eps0} is $\eps_0$, and
+the tests (5.4), (5.5) and (5.6) are \texttt{StageFreeze},
+\texttt{NeedSplit} and \texttt{CanTerminate}.
 
 \appendix
 % ---------------------------------------------------------------------------

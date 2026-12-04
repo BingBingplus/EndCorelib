@@ -7,14 +7,14 @@
 #    cen, wid     initial box as centre +- width, comma separated
 #                 (alternatively set lohi directly: "lo1 hi1 lo2 hi2 ...")
 #    eps          error bound eps of equation (1.3)
-#    order        Taylor order k for StepB (the paper uses 20)
+#    order        Taylor order k of StepA and StepB (the paper uses 20)
 #    T            horizon H
 #    output_mode  0=time 1=+hull 2=+counts 3=+E0/E1 files 4=+plot files
 #    mode         0=EndCover 1=Boundary
 #    method       0=tube 1=bisect 2=splitonly
-#    stepB        0=lohner 1=lohner+lognorm 2=lohnerHO+lognorm 3=lohnerHO
+#    stepB        0 = Lohner's method (the only value)
 #    tubedegree   0 or 1: the Euler tube of Section 5.2 (no other degree)
-#    debug        0=silent 1=one line per sub-box of B0 2=+Refine passes
+#    debug        0=silent 1=one line per scaffold 2=+Refine phases
 #                 3=+every stage (all on standard error)
 #
 #  Every field can be overridden on the command line, e.g.

@@ -20,6 +20,12 @@ reachable set.  Unlike the usual validated IVP solvers, the accuracy is a
 *user-specified input*, not an outcome, and the algorithm does not need any tuning
 parameters such as a minimum step size or an internal failure tolerance.
 
+The program follows the paper step by step: the scaffolds, `StepA` and
+`StepB` (Lohner's method), `Extend`, `Refine` with `Bisect`, `EulerTube` and
+`Split`, and the queue of `EndCover`.  Interval arithmetic, the Taylor
+coefficients and Lohner's method are implemented in `src/core/`; the solver
+needs only a C++17 compiler.
+
 The tables and figures of the paper are regenerated from this directory:
 
 ```bash
@@ -29,7 +35,7 @@ make table2     # Table 2   (the Ours(ε) rows)
 make figure1    # Figure 1  (pendulum + Eijgenraam's example)
 make figure4    # Figure 4  (geometry of end-covers)
 make verify     # sample-point check of the computed covers
-make audit      # box-by-box check of the computed covers
+make audit      # box-by-box check of the computed covers (needs CAPD)
 ```
 
 The **user guide**, [doc/userguide.pdf](doc/userguide.pdf), walks through
@@ -49,10 +55,10 @@ are shipped in [`bin/`](bin/); see section 2.1.
 |---|---|
 | C++17 compiler | g++ ≥ 9, clang++ ≥ 10 |
 | GNU make, bash | for the build and the scripts in `src/repro/` and `src/doc/` |
-| [CAPD](http://capd.ii.uj.edu.pl/) | interval arithmetic; needed to build from source, see section 2.2 |
 | Python 3 + matplotlib | *optional*, for the plots |
-| MATLAB | *optional*, only for `src/tools/pendulum_ode45.m` |
 | [SymEngine](https://github.com/symengine/symengine) | *optional*, for algebraic expansion of the right-hand side |
+| [CAPD](http://capd.ii.uj.edu.pl/) | *optional*, only for `EndCoreaudit` (`make audit`) and `capdref` (`repro/competitors/`) |
+| MATLAB | *optional*, only for `src/tools/pendulum_ode45.m` |
 
 ---
 
@@ -61,7 +67,7 @@ are shipped in [`bin/`](bin/); see section 2.1.
 ### 2.1 Ready-to-run Windows binaries
 
 `bin/` holds prebuilt 64-bit Windows executables, so the program can be run
-without installing a compiler or CAPD:
+without installing a compiler:
 
 | file | what it is |
 |---|---|
@@ -83,11 +89,11 @@ Output:
 EndCorelib  mode=EndCover  method=tube  stepB=lohner  tubedegree=1  order=20  n=2
          f  = (2*x-2*x*y, -y+x*y)
          B0 = {[0.9, 1.1],[2.9, 3.1]}   H=4   eps=1
-time(ms)=420
-Hull(T=4.000000)={[0.851460, 1.945561],[0.098855, 0.263816]}
-B1=(1.398511, 0.181336) +- (0.547050, 0.082480)
-wmax(B1)=1.094101
-#(C)=2  #E0=2  max_{B in C} wmax(B)=0.997973
+time(ms)=21
+Hull(T=4.000000)={[1.107176, 1.833616],[0.148386, 0.239691]}
+B1=(1.470396, 0.194039) +- (0.363220, 0.045652)
+wmax(B1)=0.726440
+#(C)=4  #E0=4  max_{B in C} wmax(B)=0.512749
 ```
 
 The following shell scripts are used to build the rows of Table 2 called
@@ -100,10 +106,45 @@ bash src/repro/table2.sh         # Table 2
 
 To build from source instead continue with 2.2.
 
-### 2.2 Build CAPD
+### 2.2 Build
 
-**Linux / macOS.**  Clone CAPD to the folder of your choice; remember the
-path, you will need it in step 2.3.
+```bash
+make
+```
+
+prints
+
+```
+SymEngine: /usr/local
+...
+Built EndCorelib
+```
+
+(or `SymEngine: not found`; SymEngine is optional, see section 3.5) and
+produces `./EndCorelib`.  Nothing has to be configured.  On Windows, run
+`make` inside [Cygwin](https://www.cygwin.com/) with the packages `gcc-g++`
+and `make`.
+
+`make EndCoretraj` builds the validated trajectory printer used by
+`make figure1` and `make verify`; it needs nothing else either.
+
+A CMake build is also provided:
+
+```bash
+mkdir build && cd build
+cmake .. -DCMAKE_BUILD_TYPE=Release && cmake --build . --parallel
+ctest                                   # runs src/repro/check.sh
+```
+
+Both build systems pass `-ffp-contract=off`, which is required: the interval
+arithmetic of `src/core/` needs every floating-point operation as written.
+
+### 2.3 The CAPD-based tools (optional)
+
+Two programs are built on [CAPD](http://capd.ii.uj.edu.pl/), independently of
+the solver: `EndCoreaudit`, the box-by-box check of `make audit`, and
+`capdref`, the reference integrator behind the CAPD rows of Table 2.  To build
+them, build CAPD first:
 
 ```bash
 cd ~                                     # or any directory you prefer
@@ -113,91 +154,27 @@ cmake .. -DCMAKE_BUILD_TYPE=Release -DCAPD_BUILD_EXAMPLES=OFF -DCAPD_BUILD_TESTS
 make -j4
 ```
 
-When this finishes you should have `~/CAPD/build/libcapd.a`.  `sudo make
-install` is optional — the build tree alone is enough.
-
-**Windows.**  Do the same inside [Cygwin](https://www.cygwin.com/) (install
-the packages `gcc-g++`, `make`, `cmake`, `git`) and run everything below from
-a Cygwin login shell.  Build and run from the same shell that built CAPD, so
-that the include paths and the interval library match.  Inside Cygwin a
-Windows path `C:\Users\you\CAPD` is written `/cygdrive/c/Users/you/CAPD`.
-
-### 2.3 Tell this project where CAPD is
-
-**Edit one file: `config.mk`.**  It does not exist yet — copy the template:
+and tell the Makefile where it is, in a file `config.mk` (git-ignored):
 
 ```bash
-cd <this directory>          # the one containing Makefile and src/
 cp config.mk.example config.mk
+# in config.mk:
+CAPD_MASTER := /home/yourname/CAPD               # the directory that contains build/
 ```
 
-Open `config.mk` and change the single line
-
-```make
-CAPD_MASTER := /change/me/to/your/CAPD
-```
-
-to the **absolute path of the directory that you cloned CAPD into** — the one
-that contains `capdDynSys/`, `capdAlg/`, `capdAux/`, `capdExt/` and `build/`.
-For the clone above, it is:
-
-```make
-CAPD_MASTER := /home/yourname/CAPD               # Linux
-CAPD_MASTER := /Users/yourname/CAPD              # macOS
-CAPD_MASTER := /cygdrive/c/Users/yourname/CAPD   # Windows + Cygwin
-```
-
-`config.mk` is git-ignored, so your local paths stay on your machine and you
-never have to touch `Makefile` itself.
-
-Alternatives, if you prefer not to create the file or already have the CAPD
-library installed:
+Then
 
 ```bash
-make CAPD_MASTER=/absolute/path/to/CAPD       # once per build
-make CAPD_CONFIG=/usr/local/bin/capd-config   # an installed CAPD
+make EndCoreaudit capdref                # or: make tools
 ```
 
-and if `capd-config` is already on your `PATH`, plain `make` finds it with no
-configuration at all.
+prints the CAPD it uses (`CAPD source tree: ...`).  Instead of `config.mk`
+you can write `make tools CAPD_MASTER=/path/to/CAPD`, or
+`make tools CAPD_CONFIG=/usr/local/bin/capd-config` for an installed CAPD; a
+`capd-config` on the `PATH` is found by itself.  With CMake, add
+`-DBUILD_CAPD_TOOLS=ON` (it uses `capd-config`, or downloads and builds CAPD).
 
-### 2.4 Build
-
-```bash
-make
-```
-
-The first line of output tells you which CAPD it picked up:
-
-```
-CAPD source tree: /home/yourname/CAPD
-Built EndCorelib
-```
-
-If instead you see `CAPD not found`, `CAPD_MASTER` is pointing at the wrong
-directory — check that `$CAPD_MASTER/build/libcapd.a` exists.
-
-This produces `./EndCorelib`.  Three companion programs are built on demand:
-
-```bash
-make EndCoretraj   # validated trajectory printer  (Figure 1, top row)
-make capdref       # reference integrator used by repro/competitors/
-make EndCoreaudit  # box-by-box check of a cover   (make audit)
-make tools         # all three
-```
-
-A CMake build is also provided.  It uses an installed CAPD, or downloads
-CAPD and builds it from source first, so nothing has to be configured:
-
-```bash
-mkdir build && cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release && cmake --build . --parallel
-ctest                                   # runs src/repro/check.sh
-```
-
-Both build systems pass `-frounding-math`, which is required.
-
-### 2.5 Check the build
+### 2.4 Check the build
 
 ```bash
 make check
@@ -223,14 +200,14 @@ make check
 | `output_mode` | `0` time only · `1` +enclosure · `2` +counts · `3` +`E0/E1` files · `4` +plot files |
 | `mode` | `0` EndCover (cover all of `B0`) · `1` Boundary (cover `∂B0` only) |
 | `method` | which refinement operators Refine may use: `0` tube (default) · `1` bisect · `2` splitonly |
-| `stepB` | `0` Lohner (default) · `1` Lohner+logNorm · `2` Lohner-HO+logNorm · `3` Lohner-HO |
+| `stepB` | `0`: Lohner's method, the StepB of Subsection 4.2 (the only value) |
 | `tubedegree` | `0` or `1`: the Euler tube of Section 5.2 (no other degree is accepted) |
 | `n` | dimension |
 | `var_i`, `f_i` | variable names and right-hand sides, as strings |
 | `eps` | the error bound `ε` |
-| `order` | Taylor order `k` used by StepB (the paper uses `20`) |
+| `order` | Taylor order `k` of StepA and StepB (the paper uses `20`) |
 | `T` | the horizon `H` |
-| `debug` | progress on standard error: `0` silent · `1` one line per scaffold taken from the queue · `2` + Refine passes · `3` + every stage and the containment checks (section 3.6) |
+| `debug` | progress on standard error: `0` silent · `1` one line per scaffold taken from the queue · `2` + every phase of Refine · `3` + every stage (section 3.6) |
 | `lo_i hi_i` | the initial box `B0` |
 
 Example — Lotka–Volterra, `B0 = Box(1,3)(0.1)`, `H = 4`, `ε = 1`:
@@ -243,11 +220,11 @@ Example — Lotka–Volterra, `B0 = Box(1,3)(0.1)`, `H = 4`, `ε = 1`:
 EndCorelib  mode=EndCover  method=tube  stepB=lohner  tubedegree=1  order=20  n=2
          f  = (2*x-2*x*y, -y+x*y)
          B0 = {[0.9, 1.1],[2.9, 3.1]}   H=4   eps=1
-time(ms)=274
-Hull(T=4.000000)={[0.851460, 1.945561],[0.098855, 0.263816]}
-B1=(1.398511, 0.181336) +- (0.547050, 0.082480)
-wmax(B1)=1.094101
-#(C)=2  #E0=2  max_{B in C} wmax(B)=0.997973
+time(ms)=21
+Hull(T=4.000000)={[1.107176, 1.833616],[0.148386, 0.239691]}
+B1=(1.470396, 0.194039) +- (0.363220, 0.045652)
+wmax(B1)=0.726440
+#(C)=4  #E0=4  max_{B in C} wmax(B)=0.512749
 ```
 
 `B1` is the `B1` column of Table 2 and `#(C)` its `#(C)` column.
@@ -271,17 +248,11 @@ Section 5 gives Refine three operators: `Bisect`, `EulerTube` and `Split`.
 | `1` | `bisect` | the same loop with `EulerTube` switched off; stages are refined by `Bisect` alone. |
 | `2` | `splitonly` | `Split` is the only operator; the accuracy comes from splitting `E_0`. |
 
-`method` is independent of `stepB`: `stepB` chooses how one step is enclosed,
-`method` chooses how the scaffold is refined once those steps exist.
-
-**`stepB` — which end-enclosure step.**
-
-| value | name | representation |
-|---|---|---|
-| `0` | `lohner` | Lohner's method: the centred term is kept as a doubleton with a QR-preconditioned frame |
-| `1` | `lohner+lognorm` | the same, intersected with the ball of Lemma 2.1 |
-| `2` | `lohnerHO+lognorm` | Lohner's method with a higher-order a-priori enclosure, intersected with the ball of Lemma 2.1 |
-| `3` | `lohnerHO` | as `2` without the ball |
+**`stepB` — the end-enclosure step.**  StepB is Lohner's method: the set is
+kept in the doubleton form `x + C r0 + B r` with a QR-preconditioned frame
+`B`, and its box hull is tightened with the logarithmic-norm estimate of
+Lemma 2.1.  The scaffold stores the Lohner set at every `t_i` next to the box
+`E_i`, and StepB continues from it.  `0` is the only value.
 
 **`tubedegree` — the tube of Subsection 5.2.**
 `EulerTube` follows the Euler polygon (2.5), and its step-size threshold is
@@ -289,8 +260,8 @@ Section 5 gives Refine three operators: `Bisect`, `EulerTube` and `Split`.
 rejected, because a degree-`p` threshold is valid only for a degree-`p`
 Taylor polygon, which is not implemented.
 
-**`order`** is the Taylor order `k` of StepB, and **`eps`** is the error bound
-`ε` of the cover.  There is nothing else to tune.
+**`order`** is the Taylor order `k` of StepA and StepB, and **`eps`** is the
+error bound `ε` of the cover.  There is nothing else to tune.
 
 ### 3.3 Output levels
 
@@ -338,28 +309,28 @@ Any field can be overridden on the command line.
 | `src/examples/fig1Eijgenraam.mk` | Figure 1 (bottom), `x'=0, y'=x²` |
 | `src/examples/fig1Pendulum.mk` | Figure 1 (top), `x'=y, y'=-sin x` |
 | `src/examples/dampedPendulum.mk` | not in the paper: `x'=y, y'=-sin x - 0.2y`, used in the user guide |
+| `src/examples/extra/` | Eijgenraam's example and Moore's rotation example `x'=y, y'=-x` |
 
 ### 3.5 Writing the right-hand side
 
-An `f_i` may use `+ - * / ^`, parentheses and the functions `sin cos exp log
-sqrt sqr atan asin acos`.  `2x` means `2*x` and `(x+1)(y-1)` means
+An `f_i` may use `+ - * / ^`, parentheses, the functions `sin cos tan exp log
+sqrt sqr` and the constant `pi`.  `2x` means `2*x` and `(x+1)(y-1)` means
 `(x+1)*(y-1)`; digits inside a name (`x1`) belong to the name.  In a `.mk`
 file commas separate the `f_i`, so an `f_i` cannot contain one.
 
-A decimal such as `0.2` is read as the nearest double, so the cover is
-rigorous for the system with that coefficient.  A quotient such as `1/5` or
-`8/3` is evaluated in interval arithmetic and encloses the exact value, and
-scientific notation is turned into such a quotient (`2e-1` becomes
-`(2/10^1)`).
+A decimal constant such as `0.2` is enclosed by an interval that contains
+the exact decimal value, so the cover is rigorous for the system with
+exactly that coefficient.  A quotient such as `1/5` or `8/3` is evaluated in
+interval arithmetic and encloses the exact value, and scientific notation is
+turned into such a quotient (`2e-1` becomes `(2/10^1)`).
 
 Interval evaluation depends on how an expression is written.  When SymEngine
 is found at build time every `f_i` is first multiplied out into monomials;
 otherwise it is evaluated as written.  The `f =` line of the output shows the
-form used.  On Lorenz the difference shows in the work: to `H = 5` with
-`ε = 1` and `stepB=0`, written as `10*(y-x), x*(28-z)-y, x*y-8*z/3`, it took
-141 scaffolds and 103 boxes when evaluated as written, and 95 scaffolds and
-64 boxes multiplied out.  The files in
-`src/examples/` and the scripts in `src/repro/` therefore use the multiplied-out form,
+form used.  Lorenz to `H = 5` with `ε = 1`, evaluated as written in the form
+`10*(y-x), x*(28-z)-y, x*y-8*z/3`, gave 256 boxes with `wmax(B1) = 0.576`,
+and multiplied out 256 boxes with `wmax(B1) = 0.581`.  The files in
+`src/examples/` and the scripts in `src/repro/` use the multiplied-out form,
 which is also the form the paper's numbers come from, and give the same
 results with and without SymEngine.
 
@@ -372,45 +343,48 @@ per scaffold taken from the queue, under a header:
 ```
 $ ./EndCorelib 2 0 0 0 0 2 x y 2*x-2*x*y -y+x*y 0.5 20 4 1  0.9 1.1  2.9 3.1
      time    run depth  wmax(B) wmax(E_m) queue    done  outcome
-     0.8s      1     0  2.0e-01   4.1e-01     2   25.0%  resolved, E_0 -> 1.0e-01, 2 split off
-     1.0s      2     2  1.0e-01   2.4e-01     2   37.5%  resolved, E_0 -> 1.0e-01, 1 split off
-     1.1s      3     3  1.0e-01   2.6e-01     1   50.0%  resolved
-     1.3s      4     1  2.0e-01   3.9e-01     1   75.0%  resolved, E_0 -> 1.0e-01, 1 split off
-     1.4s      5     2  1.0e-01   4.6e-01     0  100.0%  resolved
-     1.4s  EndCover finished: 5 scaffolds processed, deepest level 3, #(C)=5
+     0.0s      1     0  2.0e-01   1.8e-01     4    6.3%  resolved, m=13, E_0 -> 5.0e-02, 4 split off
+     0.0s      2     4  5.0e-02   1.8e-01     3   12.5%  resolved, m=13
+     0.0s      3     3  1.0e-01   1.7e-01     3   18.8%  resolved, m=13, E_0 -> 5.0e-02, 1 split off
+     0.0s      4     4  5.0e-02   1.7e-01     2   25.0%  resolved, m=13
+     0.0s      5     2  1.0e-01   4.9e-01     1   50.0%  resolved, m=13
+     0.0s      6     1  2.0e-01   4.5e-01     1   75.0%  resolved, m=13, E_0 -> 1.0e-01, 1 split off
+     0.0s      7     2  1.0e-01   4.3e-01     0  100.0%  resolved, m=13
+     0.0s  EndCover finished: 7 scaffolds processed, deepest level 4, #(C)=7
 ```
 
 `depth` says how often `B0` was split to get the initial box of the
-scaffold, `queue` how many scaffolds are still waiting and `done` how much of
-`B0` (by volume) is covered.  `split off` counts the halves that `Split`
-gave to new scaffolds.  `debug=2` adds one line per scaffold and per pass of Refine, and
-`debug=3` one line per stage (`t`, the stage length, the enclosure) together
-with the containment self-checks.  `2> progress.log` keeps the reports in a
-file you can follow with `tail -f`.
+scaffold, `m` how many stages the scaffold has at `H`, `queue` how many
+scaffolds are still waiting and `done` how much of `B0` (by volume) is
+covered.  `split off` counts the halves that `Split` gave to new scaffolds.
+`debug=2` adds one line per phase of Refine and a summary of the work, and
+`debug=3` one line per stage (`t`, the stage length, the enclosure).
+`2> progress.log` keeps the reports in a file you can follow with `tail -f`.
 
 ### 3.7 When a run stops
 
 A scaffold that cannot be carried to `H` has its initial box split in two,
 and the halves are tried; with `debug=1` it shows up as `split:` with the
 time reached.  The run stops only when double precision is exhausted, that
-is, when such a box can no longer be halved, and the message says so:
+is, when a box would have to be halved and none of its sides can be halved
+in double precision, and the message says so:
 
 ```
-$ make run EG=src/examples/eg5Lorenz.mk T=100 stepB=3 debug=1
-     0.5s      1     0  2.0e-03         -     2    0.0%  split: Extend: StepB cannot advance at t=3.83076 (H=100)
-     1.1s      2     1  2.0e-03         -     3    0.0%  split: Extend: StepB cannot advance at t=4.01253 (H=100)
-   ...
-   232.5s    121   120  7.1e-15         -   122    0.0%  split: Extend: StepB cannot advance at t=26.4072 (H=100)
-   235.2s    122   121  7.1e-15         -   121    0.0%  stopped: Extend: StepB cannot advance at t=26.4064 (H=100)
+$ make run EG=src/examples/eg5Lorenz.mk T=100 debug=1
+     time    run depth  wmax(B) wmax(E_m) queue    done  outcome
+     7.5s      1     0  2.0e-03         -    97    0.0%  split: Refine: StepB cannot advance at t=24.0536
+    10.0s      2    96  4.7e-13         -   113    0.0%  split: Refine: StepB cannot advance at t=24.9053
 [EndCover stopped] double precision exhausted
-Extend: StepB cannot advance at t=26.4064 (H=100)
-The sub-box of B0 on which this happened (depth 121 of the subdivision) cannot be halved in double precision.
+E_0 cannot be halved in double precision
 Try a smaller T.
 ```
 
-Here every three levels, which halve each side of the box once, gained
-about 0.72 time units, and from depth 96 on the scaffolds stopped between
-t = 26.40 and 26.78.
+Here Refine kept the first scaffold `ε`-small up to `t = 24.05` by splitting
+its `E_0` 95 times; every 3 splits, which halve each side once, gained about
+0.76 time units, close to `ln 2 / 0.906 ≈ 0.765` with `0.906` the largest
+Lyapunov exponent of the Lorenz system.  The scaffolds after it got to about
+the same time, where `E_0` would have had to be halved below double
+precision.
 Arguments that are out of range and right-hand sides that cannot be read
 end with exit status 2; computations that stop end with exit status 3.
 
@@ -419,29 +393,21 @@ end with exit status 2; computations that stop end with exit status 3.
 Measured on the six problems of the paper (user guide, section 6):
 
 - `eps` and `T` decide the result and most of the cost.  From `ε = 0.5` to
-  `ε = 0.1` the number of boxes grew 3 to 11 times where the runs finished;
-  with the settings of the example files, Lorenz did not finish within ten
-  minutes at `ε = 0.1`, and Rössler took about nine.  For a chaotic system every level of
-  splitting gains a fixed amount of time and doubles the work (user guide,
-  section 7).
+  `ε = 0.1` the number of boxes grew 7 to 32 times on Lotka–Volterra, Van der
+  Pol, the quadratic system and Lorenz, and from 1 box to 20 and 300 on
+  FitzHugh–Nagumo and Rössler.
 - `debug=1` is worth switching on for anything that runs longer than a minute.
-- `method=2` was the fastest strategy at `ε = 0.1`, up to 17 times faster
-  than `method=0`, and the only one that finished Lorenz there; its `B1` was
-  up to 3.5% wider.
-- `stepB=1` gave the results of `stepB=0`, and `stepB=2` those of `stepB=3`,
-  each at a higher cost.  `stepB=3` was the fastest variant wherever both it
-  and `stepB=0` finished.
-- `order=20` was the fastest order; 10, 15 or 30 often gave a narrower hull,
-  at up to 5.5 times the time.
-- `mode=1` is for when only the bounding box `B1` is needed.
-- `method=2` with `stepB=3` finished every problem within a minute, 4 to 33
-  times faster than the settings of the example files where those finished
-  within ten minutes; `B1` was at most 1.7% wider, and 13% narrower on
-  Lorenz to `H = 5` at `ε = 1`.
+- `method=2` was the fastest strategy, 1.4 to 2.9 times faster than
+  `method=0` on every run that took more than a tenth of a second, with
+  fewer boxes; its `B1` was within 0.7% of that of `method=0` at `ε = 0.1`,
+  and up to 50% wider at `ε = 0.5`.  `method=1` returned the cover of
+  `method=0` in every run.
+- `order=20` or `15` was the fastest; `30` gave a narrower hull on
+  Lotka–Volterra at 1.8 times the time.
+- `mode=1` is for when only the bounding box `B1` is needed: it was 2 to 9.5
+  times faster, with a `B1` within 1.4% of that of `mode=0`.
 - The example files keep the settings of the paper's experiments
-  (`method=2 stepB=0 order=20`), which are also the ones `make table2` uses.
-
-The user guide (section 6) has the measurements behind this advice.
+  (`method=0 order=20`), which are also the ones `make table2` uses.
 
 ---
 
@@ -466,7 +432,7 @@ i7-13700HX (2.10 GHz) with 16 GB RAM.
 
 The three competing solvers of Table 2 (INTLAB Taylor-model, VNODE-LP, CAPD)
 are not part of this repository.  `repro/competitors/` records how each was
-driven and contains a ready-to-build reference integrator:
+driven and contains a ready-to-build reference integrator (section 2.3):
 
 ```bash
 make capdref
@@ -484,13 +450,14 @@ python src/tools/plot_pendulum.py   repro/out/fig1/pendulum   --save fig1_top.pn
 *Bottom row* — Eijgenraam's example `x'=0, y'=x²`, `x(0) ∈ [-1,1]`, `y(0)=0`.
 At `T=1` the exact end set is the parabola `y = x²`.  Any convex enclosure of
 it must contain the midpoint `(0,1)` of its two endpoints although `(0,1)` is
-not in the set; an ε-cover does not.  `ε = 0.3, 0.1, 0.02` give covers of 12,
-40 and 174 boxes.
+not in the set; an ε-cover does not.  `ε = 0.3, 0.1, 0.02` give covers of 20,
+56 and 266 boxes.
 
 *Top row* — the undamped pendulum, `x' = y, y' = -sin x`, started at
-`(0, 2.0)`.  The MATLAB panel of the paper is produced by
-`src/tools/pendulum_ode45.m`; `src/tools/plot_pendulum.py` draws the same panel with
-SciPy.
+`(0, y0)`: `EndCoretraj` encloses the solutions for `y0 = 2.5, 2.0, 1.5,
+-2.5` up to `t_f = 4, 30, 30, 2`.  The MATLAB panel of the paper is produced
+by `src/tools/pendulum_ode45.m`; `src/tools/plot_pendulum.py` draws the same
+panel with SciPy.
 
 ### Figure 4
 
@@ -500,9 +467,11 @@ python src/tools/plot_boxes.py repro/out/fig4/eg1 --save fig4_eg1.png
 python src/tools/plot_boxes.py repro/out/fig4/eg5 --save fig4_eg5.png
 ```
 
-For `n = 2` this draws the subdivision of `B0` and the corresponding
-end-cover, one panel each; for `n = 3` the xy-, xz- and yz-projections of the
-cover.  Boxes coming from the same initial sub-box share a colour.
+The six cases of the figure, each with the `H` and `ε` of the figure; the
+numbers of boxes are those of Table 2.  For `n = 2` this draws the
+subdivision of `B0` and the corresponding end-cover, one panel each; for
+`n = 3` the xy-, xz- and yz-projections of the cover.  Boxes coming from the
+same initial sub-box share a colour.
 
 ### Checking the covers
 
@@ -511,31 +480,31 @@ make verify                                       # all examples, all methods
 GRID=7 EPS=0.05 bash src/repro/verify_cover.sh eg2    # a finer test
 ```
 
-`src/repro/verify_cover.sh` tests `End(B0,H) ⊆ ⋃ C` from the outside: for every
-example it takes a grid of sample points of `B0`, integrates each of them
-separately with `./EndCoretraj`, and checks that each resulting enclosure lies
-inside some box of `C`.  It tests the left inclusion only: a box of `C` that
-lies far from the end set would pass.
+`src/repro/verify_cover.sh` tests `End(B0,H) ⊆ ⋃ C`: for every example it
+takes a grid of sample points of `B0`, integrates each of them separately
+with `./EndCoretraj`, and checks that each resulting enclosure lies inside
+some box of `C`.  It tests the left inclusion only: a box of `C` that lies
+far from the end set would pass.
 
 ```
-ok    eg1  method=0  #(C)=11     all 16 sample images covered
-ok    eg1  method=1  #(C)=11     all 16 sample images covered
+ok    eg1  method=0  #(C)=20     all 16 sample images covered
+ok    eg1  method=1  #(C)=20     all 16 sample images covered
 ok    eg1  method=2  #(C)=12     all 16 sample images covered
 ...
 ```
 
 `make audit` (`src/repro/audit_cover.sh`, `src/tools/audit_cover.cpp`) checks the
-cover box by box: every box of `C` must meet the validated images of the
-centre and the corners of its own sub-box of `B0`, which `E0.txt` and
+cover box by box, with CAPD: every box of `C` must meet the validated images
+of the centre and the corners of its own sub-box of `B0`, which `E0.txt` and
 `E1.txt` pair line by line.
 
 ```
 $ make audit
-eps=0.1 stepB=0 order=20
-eij  H=1   method=0  ok    40 boxes, 200 images: 0 boxes miss an image of their sub-box
-eij  H=1   method=1  ok    40 boxes, 200 images: 0 boxes miss an image of their sub-box
+eps=0.1 order=20
+eij  H=1   method=0  ok    56 boxes, 280 images: 0 boxes miss an image of their sub-box
+eij  H=1   method=1  ok    56 boxes, 280 images: 0 boxes miss an image of their sub-box
 eij  H=1   method=2  ok    40 boxes, 200 images: 0 boxes miss an image of their sub-box
-eg1  H=4   method=0  ok    52 boxes, 260 images: 0 boxes miss an image of their sub-box
+eg1  H=4   method=0  ok    108 boxes, 540 images: 0 boxes miss an image of their sub-box
 ...
 ```
 
@@ -548,12 +517,16 @@ covers every struct and function and the paper equation each one implements.
 
 | file | contents | paper |
 |---|---|---|
-| `src/types.h` | boxes, `wmax`, midpoints, logNorm, `Scaffold`, `MiniScaffold`, `Init` | Sec. 2.1, 2.4, 3.2, 5.1 |
-| `src/stepAB.h` | `StepA` (both entry points), the four `StepB` variants, the tube thresholds, `SolutionChain` | Sec. 4.1, 4.2, eq. (2.2), (2.6) |
-| `src/extend.h` | `Extend` — append one stage to the scaffold; `ExtendToHorizon`, `RebuildScaffold` | Sec. 4, 3.3 |
-| `src/refine.h` | `Evaluate`, `Bisect`, `EulerTube`, `Split`, `StageFreeze`, `NeedSplit`, `CanTerminate`, `Refine` | Sec. 5 |
+| `src/core/interval.h` | interval arithmetic with outward rounding, `IVec`, `IMat` | Sec. 2.1 |
+| `src/core/expr.h` | the right-hand side `f`, parsed into an evaluation tape | — |
+| `src/core/taylor.h` | the Taylor coefficients `f^[i]` and their Jacobians | Sec. 2.2 |
+| `src/core/lohner.h` | Lohner's method on a doubleton; the logNorm bound | Sec. 2.4, 4.2 |
+| `src/stepAB.h` | `StepA`, admissibility, full enclosures, the tightening of StepB, `h_euler` | Sec. 4.1, 4.2, eq. (2.2), (2.6) |
+| `src/types.h` | `Scaffold`, `MiniScaffold`, `Init` | Sec. 3.2, 5.1 |
+| `src/extend.h` | `Extend` — append one stage to the scaffold | Sec. 4 |
+| `src/refine.h` | `Bisect`, `EulerTube`, `Split`, `StageFreeze`, `NeedSplit`, `CanTerminate`, `Refine` | Sec. 5 |
 | `src/endcover.h` | `EndCover` — the queue of scaffolds | Sec. 3.3 |
-| `src/boundary.h` | `runScaffold` (the Extend/Refine driver) and the Boundary mode | Sec. 3.3 |
+| `src/boundary.h` | the Boundary mode | — |
 | `src/progress.h` | the progress reports selected by `debug` | — |
 | `src/symparse.h` | right-hand-side string pre-processing | — |
 | `src/EndCorelib.cpp` | command line, reporting, output files | Sec. 7 |
@@ -562,22 +535,20 @@ covers every struct and function and the paper equation each one implements.
 
 | paper | code |
 |---|---|
-| `B`, `B0` | `IVector` |
-| `w(B)`, `wmax(B)`, `m(B)` | `width`, `wmax(B)`, `midpoint(B)` |
-| `Box(S)` | `hullBox(A,B)` |
-| `μ(A) = μ₂(A)` | `logNorm(J, n)` |
-| `S = (t, E, F, G)` | `struct Scaffold { t, E, F, G }`, `S.m()`, `S.T()` |
-| `G[i] = ((ℓᵢ, Eⁱ, Fⁱ), μⁱ, (δᵢ, h^i_euler))` | `struct MiniScaffold { ell, E, F, mu, delta, hTube }` |
-| `StepA(E0,H,δ)`, `StepB(E0,h,F1)` | `StepA(...)`, `StepB(...)` |
+| `B`, `B0` | `IVec` |
+| `wmax(B)`, `m(B)`, `Box(S)` | `ec::wmax(B)`, `ec::midVec(B)`, `ec::hull(A,B)` |
+| `μ(A) = μ₂(A)` | `ec::logNormBound(A)`, `Engine::logNorm(B)` |
+| `S = (t, E, F, G)` | `struct Scaffold { t, E, F, G, D }`, `S.m()`, `S.T()` |
+| `G[i] = ((ℓᵢ, Eⁱ, Fⁱ), μⁱ, (δᵢ, h^i_euler))` | `struct MiniScaffold { ell, E, F, mu, delta, hEuler }` |
+| `StepA(E0,H,δ)`, `StepB(E0,h,F1)` | `Engine::stepA`, `stepB` + `Engine::tighten` |
 | `S.Extend(H,ε₀)`, `S.Refine(ε₀)` | `Extend(...)`, `Refine(...)` |
-| `Init(B)` | `Init(B, G0)` |
-| `S.Bisect(i)`, `S.EulerTube(i)`, `S.Split()` | `Bisect`, `EulerTube`, `Split(S, Qout)` |
+| `Init(B)` | `Init(B)` |
+| `S.Bisect(i)`, `S.EulerTube(i)`, `S.Split()` | `++G.ell` + `walkStage`, `EulerTube`, `Split` |
 | `StageFreeze(i)` — eq. (5.4) | `StageFreeze(S, i, eps0)` |
 | `NeedSplit()` — eq. (5.5) | `NeedSplit(S, eps0, n)` |
 | `CanTerminate()` — eq. (5.6) | `CanTerminate(freezeFlag, needSplit)` |
-| `N^tube(S)`, `mu_max` | `nTubeOf(S)`, `muMaxOf(S)` |
-| the chain `E_{i-1} -> Quad[i,1] -> ... -> E_i` | one `SolutionChain`, walked by `Extend` and `Evaluate` |
-| admissibility test — eq. (2.2) | `StepAatStep(...)` |
+| `μ_max` | `muMaxOf(S)` |
+| admissibility test — eq. (2.2) | `Engine::admissible`, `Engine::fullEnclosure` |
 | `h_euler(H,M,μ,δ)` — eq. (2.6) | `hEuler(H,M,mu,delta)` |
 | `EndCover_f(B0,H,ε₀) → C` | `endcover::EndCover(...)` |
 | `ε₀` | `eps0` (CLI `eps`) |
@@ -602,8 +573,9 @@ Everything runs in IEEE double precision.
 
 ## 7. Acknowledgements
 
-Interval arithmetic with directed rounding and the normalised Taylor
-coefficients `f^[i]` are provided by **[CAPD](http://capd.ii.uj.edu.pl/)**
-(the CAPD Group, Jagiellonian University).  We are grateful for it.
+The doubleton form of Lohner's method in `src/core/lohner.h` follows the
+one of **[CAPD](http://capd.ii.uj.edu.pl/)** (the CAPD Group, Jagiellonian
+University), and the box-by-box check `EndCoreaudit` and the reference
+integrator `capdref` are built on CAPD.  We are grateful for it.
 
 This work was funded by NSF Grant #CCF-2212462.

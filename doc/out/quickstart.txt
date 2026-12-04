@@ -2,8 +2,8 @@ $ make run-eg1Volterra
 EndCorelib  mode=EndCover  method=tube  stepB=lohner  tubedegree=1  order=20  n=2
          f  = (2*x-2*x*y, -y+x*y)
          B0 = {[0.9, 1.1],[2.9, 3.1]}   H=4   eps=1
-time(ms)=278
-Hull(T=4.000000)={[0.851460, 1.945561],[0.098855, 0.263816]}
-B1=(1.398511, 0.181336) +- (0.547050, 0.082480)
-wmax(B1)=1.094101
-#(C)=2  #E0=2  max_{B in C} wmax(B)=0.997973
+time(ms)=21
+Hull(T=4.000000)={[1.107176, 1.833616],[0.148386, 0.239691]}
+B1=(1.470396, 0.194039) +- (0.363220, 0.045652)
+wmax(B1)=0.726440
+#(C)=4  #E0=4  max_{B in C} wmax(B)=0.512749

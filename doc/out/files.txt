@@ -2,11 +2,11 @@ $ ./EndCorelib 3 0 0 0 0 2 x y 2*x-2*x*y -y+x*y 0.1 20 4 0  0.9 1.1  2.9 3.1
 EndCorelib  mode=EndCover  method=tube  stepB=lohner  tubedegree=1  order=20  n=2
          f  = (2*x-2*x*y, -y+x*y)
          B0 = {[0.9, 1.1],[2.9, 3.1]}   H=4   eps=0.1
-time(ms)=48148
-Hull(T=4.000000)={[1.201730, 1.719808],[0.165442, 0.216653]}
-B1=(1.460769, 0.191047) +- (0.259039, 0.025606)
-wmax(B1)=0.518079
-#(C)=52  #E0=52  max_{B in C} wmax(B)=0.098052
-written -> E0.txt (52 boxes)
-written -> E1.txt (52 boxes)
-convex hull -> convex_hull.txt (12 pts)
+time(ms)=662
+Hull(T=4.000000)={[1.201731, 1.716690],[0.165448, 0.216025]}
+B1=(1.459211, 0.190736) +- (0.257479, 0.025289)
+wmax(B1)=0.514959
+#(C)=108  #E0=108  max_{B in C} wmax(B)=0.089562
+written -> E0.txt (108 boxes)
+written -> E1.txt (108 boxes)
+convex hull -> convex_hull.txt (25 pts)

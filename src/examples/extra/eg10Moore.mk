@@ -17,7 +17,7 @@
 # for testing whether a validated integrator (QR-preconditioning / CR-Lohner
 # doubleton / eps-cover with subdivision) avoids this blow-up.
 #
-# Run (from version_2026/):
+# Run (from the top directory):
 #   make run EG=src/examples/extra/eg10Moore.mk           # EndCover mode (mode=0)
 #   make run EG=src/examples/extra/eg10Moore.mk T=6.283185307179586   # 1 period
 #
@@ -36,7 +36,7 @@ wid = 0.05,0.05
 
 #── Enclosure parameters ───────────────────────────────────────────────────
 eps   = 0.02       # max width of end-enclosure
-order = 20         # Taylor order for stepB
+order = 20         # Taylor order of StepA and StepB
 
 #── Time ───────────────────────────────────────────────────────────────────
 T = 6.283185307179586   # one full period (2*pi)
@@ -48,7 +48,7 @@ mode       = 0
 # method: 0 = tube (Bisect+EulerTube, the default), 1 = bisect, 2 = splitonly
 method     = 2
 
-# stepB:  0 = Lohner,  1 = +lognorm,  2 = Lohner-HO+lognorm,  3 = Lohner-HO
+# stepB:  0 = Lohner's method (the only value)
 stepB      = 0
 
 # tubedegree:  0 or 1 = the Euler tube (no other value is accepted)

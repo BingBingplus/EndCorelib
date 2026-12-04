@@ -14,7 +14,7 @@
 # Our method instead subdivides the initial box and covers the end set with
 # many small (eps-small) boxes, so it does not hit this obstruction.
 #
-# Run (from version_2026/):
+# Run (from the top directory):
 #   make run EG=src/examples/extra/eg9Eijgenraam.mk           # EndCover mode (mode=0)
 #   make run EG=src/examples/extra/eg9Eijgenraam.mk output_mode=3
 #
@@ -33,7 +33,7 @@ wid = 1.0,0.0
 
 #── Enclosure parameters ───────────────────────────────────────────────────
 eps   = 0.02       # max width of end-enclosure
-order = 20         # Taylor order for stepB
+order = 20         # Taylor order of StepA and StepB
 
 #── Time ───────────────────────────────────────────────────────────────────
 T = 1.0
@@ -45,7 +45,7 @@ mode       = 0
 # method: 0 = tube (Bisect+EulerTube, the default), 1 = bisect, 2 = splitonly
 method     = 2
 
-# stepB:  0 = Lohner,  1 = +lognorm,  2 = Lohner-HO+lognorm,  3 = Lohner-HO
+# stepB:  0 = Lohner's method (the only value)
 stepB      = 0
 
 # tubedegree:  0 or 1 = the Euler tube (no other value is accepted)

@@ -6,7 +6,7 @@
 #      bash src/repro/table2.sh                    all six examples
 #      bash src/repro/table2.sh eg1 eg5            only those examples
 #      EPS="1.0 0.5 0.1 0.02" bash src/repro/table2.sh eg1
-#      METHOD=2 bash src/repro/table2.sh           method=2 
+#      METHOD=2 bash src/repro/table2.sh           method=2 (Split only)
 #
 #  For each example and horizon H the table reports
 #
@@ -18,7 +18,9 @@
 #  Results are written to repro/out/table2.txt and repro/out/table2.tex;
 #  compare them with repro/table2_paper.txt.
 #
-#  The default (method=2).
+#  The default (method=0, the Refine of Section 5, with order=20) gives
+#  Table 2 of the paper; METHOD and ORDER select the other settings, see
+#  README section 3.2.
 #
 #  NOTE the timings depend on the machine.  The paper used a 13th Gen Intel
 #  Core i7-13700HX at 2.10 GHz with 16 GB RAM.
@@ -32,8 +34,7 @@ BIN=./EndCorelib
 if [ ! -x "$BIN" ]; then echo "build first (or use bin/):  make" >&2; exit 1; fi
 
 EPS=${EPS:-"1.0 0.5 0.1"}
-METHOD=${METHOD:-2}
-STEPB=${STEPB:-0}
+METHOD=${METHOD:-0}
 ORDER=${ORDER:-20}
 
 OUT=repro/out
@@ -59,7 +60,7 @@ emit() { printf "$FMT" "$@" | tee -a "$TXT"; }
 
 {
   echo "# Table 2 (the Ours(eps) rows) -- regenerated $(date '+%Y-%m-%d %H:%M:%S')"
-  echo "# method=$METHOD  stepB=$STEPB  order=$ORDER  eps in { $EPS }"
+  echo "# method=$METHOD  order=$ORDER  eps in { $EPS }"
   echo
 } > "$TXT"
 
@@ -84,7 +85,7 @@ EOF
   for H in $horizons; do
     base_w=""
     for e in $EPS; do
-      out=$("$BIN" 2 0 "$METHOD" "$STEPB" 0 "$dim" $vars $rhs "$e" "$ORDER" "$H" 0 $box 2>&1)
+      out=$("$BIN" 2 0 "$METHOD" 0 0 "$dim" $vars $rhs "$e" "$ORDER" "$H" 0 $box 2>&1)
       hull=$(printf '%s' "$out" | sed -n 's/^Hull(T=[^)]*)=//p')
       w=$(   printf '%s' "$out" | sed -n 's/^wmax(B1)=//p')
       nc=$(  printf '%s' "$out" | sed -n 's/^#(C)=\([0-9]*\).*/\1/p')

@@ -1,8 +1,0 @@
-EndCorelib  mode=EndCover  method=tube  stepB=lohner  tubedegree=1  order=20  n=2
-         f  = (y, -x+y-x^2*y)
-         B0 = {[-3.1, -2.9],[2.9, 3.1]}   H=2   eps=1
-time(ms)=1191
-Hull(T=2.000000)={[-1.851927, -1.088930],[0.458420, 1.186220]}
-B1=(-1.470428, 0.822320) +- (0.381499, 0.363900)
-wmax(B1)=0.762997
-#(C)=4  #E0=4  max_{B in C} wmax(B)=0.637478

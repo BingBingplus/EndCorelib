@@ -12,13 +12,14 @@
 #      make verify                sample-point check of the covers
 #      make audit                 box-by-box check of the covers
 #
-#  Selecting CAPD
-#  --------------
-#  The Makefile looks for a CAPD source tree that contains build/libcapd.a,
-#  or falls back to capd-config / pkg-config.  Override explicitly with
+#  EndCorelib and EndCoretraj need only a C++17 compiler.  The box-by-box
+#  checker EndCoreaudit (make audit) and the reference integrator capdref of
+#  repro/competitors/ are built on CAPD; the Makefile looks for a CAPD
+#  source tree that contains build/libcapd.a, or falls back to capd-config.
+#  Override explicitly with
 #
-#      make CAPD_MASTER=/path/to/CAPD           (source tree + build/)
-#      make CAPD_CONFIG=/path/to/capd-config    (installed CAPD)
+#      make EndCoreaudit CAPD_MASTER=/path/to/CAPD        (source tree + build/)
+#      make EndCoreaudit CAPD_CONFIG=/path/to/capd-config (installed CAPD)
 #
 #  Running an example
 #  ------------------
@@ -31,14 +32,19 @@
 
 CXX      ?= g++
 CXXFLAGS ?= -std=c++17 -O2 -Wall -Wno-sign-compare -Wno-overloaded-virtual
+# interval arithmetic needs IEEE operations as written: no fused multiply-add
+SOLVER_FLAGS := -ffp-contract=off
 
 TARGET  := EndCorelib
-HEADERS := $(addprefix src/,types.h progress.h symparse.h stepAB.h extend.h refine.h endcover.h boundary.h)
+HEADERS := $(addprefix src/,core/interval.h core/expr.h core/taylor.h core/lohner.h \
+                              types.h progress.h symparse.h stepAB.h extend.h \
+                              refine.h endcover.h boundary.h)
+TOOL_HEADERS := $(addprefix src/,tools/capd_util.h symparse.h)
 
 # ────────────────────────────────────────────────────────────────────────────
-#  1. Locate CAPD
+#  1. Locate CAPD (needed only for EndCoreaudit, capdref and make audit)
 # ────────────────────────────────────────────────────────────────────────────
-#  THIS IS THE ONLY THING YOU HAVE TO CONFIGURE.  Pick whichever is easiest:
+#  Pick whichever is easiest:
 #
 #    (a) copy config.mk.example to config.mk and edit the one path in it
 #          cp config.mk.example config.mk        # then edit config.mk
@@ -79,20 +85,23 @@ ifneq ($(CAPD_MASTER),)
     -I$(CAPD_MASTER)/capdExt/filibsrc \
     -D__USE_FILIB__ -DFILIB_EXTENDED -frounding-math
   CAPD_LIBS   := -L$(CAPD_BUILD) -L$(CAPD_FILIB) -lcapd -lfilib
-  $(info CAPD source tree: $(CAPD_MASTER))
+  CAPD_WHERE  := CAPD source tree: $(CAPD_MASTER)
 else ifneq ($(CAPD_CONFIG),)
   CAPD_CFLAGS := $(shell $(CAPD_CONFIG) --cflags) -frounding-math
   CAPD_LIBS   := $(shell $(CAPD_CONFIG) --libs)
-  $(info CAPD via $(CAPD_CONFIG))
+  CAPD_WHERE  := CAPD via $(CAPD_CONFIG)
 else
-  $(warning )
-  $(warning CAPD not found.  Build CAPD first (see README.md) and then use)
-  $(warning     make CAPD_MASTER=/path/to/CAPD)
-  $(warning or  make CAPD_CONFIG=/path/to/capd-config)
-  $(warning )
   CAPD_CFLAGS :=
   CAPD_LIBS   :=
 endif
+
+# Stops a CAPD-based target with a message when CAPD was not found.
+define need-capd
+	@if [ -z "$(CAPD_LIBS)" ]; then \
+	  echo "CAPD not found: $@ is built on CAPD (see README.md, section 2.3)."; \
+	  echo "    make $@ CAPD_MASTER=/path/to/CAPD"; exit 1; fi
+	@echo "$(CAPD_WHERE)"
+endef
 
 # ────────────────────────────────────────────────────────────────────────────
 #  2. Optional SymEngine (algebraic expansion of the right-hand side)
@@ -105,10 +114,11 @@ SYMENGINE_AUTO := $(shell \
 ifneq ($(SYMENGINE_AUTO),)
   SYMENGINE_CFLAGS := -DHAVE_SYMENGINE -I$(SYMENGINE_AUTO)/include
   SYMENGINE_LIBS   := -L$(SYMENGINE_AUTO)/lib -l:libsymengine.a -lgmp -lmpfr -lmpc
-  $(info SymEngine: $(SYMENGINE_AUTO)  (optional))
+  SYMENGINE_WHERE  := SymEngine: $(SYMENGINE_AUTO)
 else
   SYMENGINE_CFLAGS :=
   SYMENGINE_LIBS   :=
+  SYMENGINE_WHERE  := SymEngine: not found (optional, see README.md, section 3.5)
 endif
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -117,27 +127,31 @@ endif
 all: $(TARGET)
 
 $(TARGET): src/EndCorelib.cpp $(HEADERS)
-	$(CXX) $(CXXFLAGS) $(CAPD_CFLAGS) $(SYMENGINE_CFLAGS) \
+	@echo "$(SYMENGINE_WHERE)"
+	$(CXX) $(CXXFLAGS) $(SOLVER_FLAGS) $(SYMENGINE_CFLAGS) \
 	    src/EndCorelib.cpp -o $(TARGET) \
-	    $(CAPD_LIBS) $(SYMENGINE_LIBS)
+	    $(SYMENGINE_LIBS)
 	@echo "Built $(TARGET)"
 
-# EndCoretraj: validated trajectory printer used for Figure 1 (top row).
+# EndCoretraj: validated trajectory printer (Lohner's method, as in
+# EndCorelib) used for Figure 1 (top row) and make verify.
 EndCoretraj: src/tools/trajectory.cpp $(HEADERS)
-	$(CXX) $(CXXFLAGS) $(CAPD_CFLAGS) $(SYMENGINE_CFLAGS) \
+	$(CXX) $(CXXFLAGS) $(SOLVER_FLAGS) $(SYMENGINE_CFLAGS) \
 	    src/tools/trajectory.cpp -o EndCoretraj \
-	    $(CAPD_LIBS) $(SYMENGINE_LIBS)
+	    $(SYMENGINE_LIBS)
 	@echo "Built EndCoretraj"
 
 # capdref: the reference integrator behind repro/competitors/.
-capdref: src/repro/competitors/capd_compare.cpp $(HEADERS)
+capdref: src/repro/competitors/capd_compare.cpp $(TOOL_HEADERS)
+	$(need-capd)
 	$(CXX) $(CXXFLAGS) $(CAPD_CFLAGS) \
 	    src/repro/competitors/capd_compare.cpp -o capdref \
 	    $(CAPD_LIBS)
 	@echo "Built capdref"
 
 # EndCoreaudit: box-by-box check of a cover (src/repro/audit_cover.sh).
-EndCoreaudit: src/tools/audit_cover.cpp $(HEADERS)
+EndCoreaudit: src/tools/audit_cover.cpp $(TOOL_HEADERS)
+	$(need-capd)
 	$(CXX) $(CXXFLAGS) $(CAPD_CFLAGS) $(SYMENGINE_CFLAGS) \
 	    src/tools/audit_cover.cpp -o EndCoreaudit \
 	    $(CAPD_LIBS) $(SYMENGINE_LIBS)
@@ -256,18 +270,3 @@ cmake-build:
 	cmake --build . --parallel
 
 .PHONY: cmake-build
-
-# ────────────────────────────────────────────────────────────────────────────
-#  7. extras/
-# ────────────────────────────────────────────────────────────────────────────
-extras/moore_direct_test: src/extras/moore_direct_test.cpp $(HEADERS)
-	$(CXX) $(CXXFLAGS) $(CAPD_CFLAGS) src/extras/moore_direct_test.cpp \
-	    -o $@ $(CAPD_LIBS)
-
-extras/moore_endcover_direct: src/extras/moore_endcover_direct.cpp $(HEADERS)
-	$(CXX) $(CXXFLAGS) $(CAPD_CFLAGS) src/extras/moore_endcover_direct.cpp \
-	    -o $@ $(CAPD_LIBS)
-
-extras-all: extras/moore_direct_test extras/moore_endcover_direct
-
-.PHONY: extras-all

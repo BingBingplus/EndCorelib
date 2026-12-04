@@ -1,11 +1,8 @@
 #pragma once
 // ===========================================================================
-//  boundary.h  --  scaffold driver + the Boundary covering mode
+//  boundary.h  --  the Boundary covering mode, and the 2-D convex hull
 //
-//  runScaffold()  brings one scaffold to the horizon H and refines it
-//                 (Extend / Refine).  It is the common engine of both modes.
-//
-//  mode = 0 (EndCover)  see EndCorelib.cpp: EndCover covers all of B0.
+//  mode = 0 (EndCover)  EndCover covers all of B0 (see EndCorelib.cpp).
 //  mode = 1 (Boundary)  EndCover is applied to each of the 2n faces of B0 --
 //                       the four edges in 2D.  For a flow, the image of the
 //                       boundary bounds the image of the interior, so the
@@ -13,76 +10,26 @@
 //                       End(B0,H) whenever End(B0,H) is simply connected.
 // ===========================================================================
 
+#include <algorithm>
 #include <fstream>
 #include <iomanip>
-#include <stdexcept>
-#include <cmath>
-#include <functional>
 #include <string>
-#include <algorithm>
-#include <memory>
+#include "endcover.h"
 
-#include "refine.h"    // Bisect, EulerTube, Split, Refine, Extend
-#include "endcover.h"  // EndCover
-
-// ═══════════════════════════════════════════════════════════════════════════
-//  runScaffold : bring S to the horizon, then S.Refine(eps0)
-// ═══════════════════════════════════════════════════════════════════════════
-//  This is the inner loop of EndCover (Subsection 3.3):
-//
-//      While (S.t.back() < H)  S.Extend(H, eps0)
-//      Q0.push(S.Refine(eps0))
-//
-//  Refine reads the whole scaffold and refines all of its stages, so it is
-//  applied once the scaffold has reached the horizon.  The initial boxes of
-//  the scaffolds Refine splits off are returned.
-inline std::vector<IVector> runScaffold(
-    Scaffold& S,
-    IMap F,
-    double eps0, double delta, int degree,
-    double H,
-    int method, int stepBtype, int tubedegree, int debuglevel, int dim)
-{
-    // The doubleton carried along the scaffold.  Extend advances it one step
-    // per stage and Refine walks it again whenever Split or Bisect changes
-    // what the scaffold has to enclose, so from E_0 to E_m the propagation
-    // goes through a single doubleton and is never re-enclosed in a box.
-    SolutionChain chain(F, degree, S.E[0], stepBtype);
-
-    //  While (S.T < H)  S.Extend(H, eps0)
-    ExtendToHorizon(F, S, chain, eps0, delta, degree, H, stepBtype,
-                    tubedegree, dim, debuglevel);
-
-    for (int d = 0; d < S.E.back().dimension(); ++d) {
-        if (!std::isfinite(S.E.back()[d].leftBound()) ||
-            !std::isfinite(S.E.back()[d].rightBound()))
-            throw std::runtime_error("runScaffold: non-finite enclosure");
-    }
-
-    //  Q0.push(S.Refine(eps0))
-    return Refine(S, dim, F, chain, method, stepBtype, degree, eps0,
-                  tubedegree, debuglevel);
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-//  BoundaryCover  --  Boundary mode: EndCover on each face of B0
-// ═══════════════════════════════════════════════════════════════════════════
-//  The faces are taken in the order x_1 = lo, x_1 = hi, x_2 = lo, ...  Each
-//  face is a box of B0 with one coordinate fixed, and EndCover splits it
-//  along its other coordinates.
-inline void BoundaryCover(CoverResult& Sdata, const IVector& B0,
-                          const MiniScaffold& G0, const endcover::ScaffoldRun& run,
-                          int debuglevel, bool verbose = true)
-{
-    const int dim = B0.dimension();
-    for (int fixDim = 0; fixDim < dim; ++fixDim) {
+// The faces are taken in the order x_1 = lo, x_1 = hi, x_2 = lo, ...  Each
+// face is a box of B0 with one coordinate fixed, and EndCover splits it
+// along its other coordinates.
+inline void BoundaryCover(CoverResult& Sdata, Engine& eng, const IVec& B0, double H,
+                          double eps0, int method, int debuglevel, bool verbose = true) {
+    const size_t dim = B0.size();
+    for (size_t fixDim = 0; fixDim < dim; ++fixDim) {
         for (int side = 0; side < 2; ++side) {
-            IVector face = B0;
-            const double fv = side == 0 ? B0[fixDim].leftBound() : B0[fixDim].rightBound();
-            face[fixDim] = interval(fv, fv);
+            IVec face = B0;
+            const double fv = side == 0 ? B0[fixDim].lo : B0[fixDim].hi;
+            face[fixDim] = Interval(fv);
             const std::string name = "face x" + std::to_string(fixDim + 1) + "=" + progress::num(fv);
             if (debuglevel >= progress::SUBBOX) progress::report(name);
-            endcover::EndCoverResult res = endcover::EndCover(face, G0, run, 2000000, debuglevel);
+            endcover::EndCoverResult res = endcover::EndCover(eng, face, H, eps0, method, debuglevel);
             Sdata.C.insert(Sdata.C.end(), res.cover.begin(), res.cover.end());
             Sdata.E0.insert(Sdata.E0.end(), res.initBoxes.begin(), res.initBoxes.end());
             if (verbose)
@@ -91,7 +38,7 @@ inline void BoundaryCover(CoverResult& Sdata, const IVector& B0,
     }
     Sdata.hull = B0;
     for (size_t i = 0; i < Sdata.C.size(); ++i)
-        Sdata.hull = (i == 0) ? Sdata.C[0] : hullBox(Sdata.hull, Sdata.C[i]);
+        Sdata.hull = (i == 0) ? Sdata.C[0] : ec::hull(Sdata.hull, Sdata.C[i]);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -129,13 +76,12 @@ inline std::vector<Point2D> convexHull2D(std::vector<Point2D> pts) {
     return h;
 }
 
-inline void saveConvexHull2D(const std::vector<IVector>& boxes, const std::string& fname,
+inline void saveConvexHull2D(const std::vector<IVec>& boxes, const std::string& fname,
                              bool verbose = true) {
     std::vector<Point2D> pts;
     for (const auto& box : boxes) {
-        if (box.dimension() < 2) continue;
-        double x0 = box[0].leftBound(), x1 = box[0].rightBound();
-        double y0 = box[1].leftBound(), y1 = box[1].rightBound();
+        if (box.size() < 2) continue;
+        const double x0 = box[0].lo, x1 = box[0].hi, y0 = box[1].lo, y1 = box[1].hi;
         pts.push_back({x0, y0}); pts.push_back({x0, y1});
         pts.push_back({x1, y0}); pts.push_back({x1, y1});
     }

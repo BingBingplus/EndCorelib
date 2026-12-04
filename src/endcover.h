@@ -7,95 +7,58 @@
 //      While (Q0 != {})
 //          S <- Q0.pop()
 //          Q0.push(S.Refine(eps0))
-//          While (S.t.back() < H)
+//          While (S.T < H)
 //              S.Extend(H, eps0)
 //              Q0.push(S.Refine(eps0))
-//          C.push(S.E.back())
+//          C.push(S.E[m])
 //      Return C
 //
-//  The scaffold work for one popped scaffold -- Extend to H, then Refine --
-//  is done by the caller-supplied callable `run` (runScaffold in boundary.h),
-//  which returns the initial boxes of the scaffolds that Refine's Split()
-//  split off.  Their scaffolds Init(E0-) are pushed on the queue, and
-//  S.E.back() goes into C.
-//
-//  When the scaffold of a sub-box cannot be carried to the horizon, its
-//  initial box is split in two by halving a longest side, and both halves go
-//  back on the queue as new scaffolds.
+//  When a stage cannot be added (StepA or StepB fails), the initial box of
+//  the scaffold is halved and both halves start again as new scaffolds.
 //
 //  With debug >= 1 every processed scaffold is reported on one line; see
 //  progress.h.
 // ===========================================================================
 
 #include <functional>
-#include <stdexcept>
 #include <string>
 #include <vector>
-#include "types.h"
-#include "progress.h"
+#include "refine.h"
 
 namespace endcover {
 
-// Raised when the scaffold of a sub-box of B0 cannot be carried to the
-// horizon and the sub-box cannot be halved in double precision.
-struct PrecisionLimit : std::runtime_error {
-    using std::runtime_error::runtime_error;
-};
-
 // The share of B0 that its sub-box B makes up, measured in the coordinates
-// in which B0 has positive width (all of B0 when B0 is a point).
-inline double shareOf(const IVector& B, const IVector& B0) {
+// in which B0 has positive width.
+inline double shareOf(const IVec& B, const IVec& B0) {
     double s = 1.0;
-    for (int i = 0; i < B0.dimension(); ++i) {
-        const double w0 = B0[i].rightBound() - B0[i].leftBound();
-        if (w0 > 0.0) s *= (B[i].rightBound() - B[i].leftBound()) / w0;
+    for (size_t i = 0; i < B0.size(); ++i) {
+        const double w0 = B0[i].hi - B0[i].lo;
+        if (w0 > 0.0) s *= (B[i].hi - B[i].lo) / w0;
     }
     return s;
 }
 
 struct EndCoverResult {
-    std::vector<IVector> cover;      // C
-    std::vector<IVector> initBoxes;  // S.E[0] of the scaffold behind each box of C
+    std::vector<IVec> cover;      // C
+    std::vector<IVec> initBoxes;  // S.E[0] of the scaffold behind each box of C
 };
 
-// Signature of the scaffold run:  run(S) brings S to the horizon, refines it
-// and returns the initial boxes of the scaffolds Refine split off.
-using ScaffoldRun = std::function<std::vector<IVector>(Scaffold&)>;
-
-//  B0          the initial box
-//  G0          the mini-scaffold every new scaffold starts from (Init)
-//  run         Extend and Refine, see above
-//  maxSplits   bound on the number of splits
-//  debuglevel  1 = one line per processed scaffold
-inline EndCoverResult EndCover(const IVector& B0, const MiniScaffold& G0,
-                               const ScaffoldRun& run,
-                               int maxSplits  = 2000000,
-                               int debuglevel = 0) {
-    if (maxSplits <= 0)
-        throw std::invalid_argument("EndCover: maxSplits must be positive");
-
-    // The working queue of scaffolds, each held as Init(B) of its initial box
-    // B.  `depth` is the number of splits between B0 and B; it is only
-    // reported.
-    struct Pending { IVector B; int depth; };
+inline EndCoverResult EndCover(Engine& eng, const IVec& B0, double H, double eps0,
+                               int method, int debuglevel = 0) {
+    struct Pending { Scaffold S; int depth; };
     std::vector<Pending> Q0;
-    Q0.push_back({B0, 0});
+    Q0.push_back({Init(B0), 0});
     EndCoverResult result;
-    result.cover.reserve(256);
-    result.initBoxes.reserve(256);
-    long splits = 0;
+    long runs = 0;
+    int deepest = 0;
+    double done = 0.0;
 
-    long   runs = 0;
-    int    deepest = 0;
-    double done = 0.0;                  // share of B0 covered so far
-
-    // One line per processed scaffold, in columns under a header.
     const auto col = progress::column;
-    auto report = [&](int depth, const IVector& B, const std::string& wEnd,
+    auto report = [&](int depth, const IVec& B, const std::string& wEnd, size_t queued,
                       const std::string& outcome) {
         progress::report(col(std::to_string(runs), 5) + col(std::to_string(depth), 6)
                          + col(progress::sci(wmax(B)), 9) + col(wEnd, 10)
-                         + col(std::to_string(Q0.size()), 6)
+                         + col(std::to_string(queued), 6)
                          + col(progress::percent(done), 8) + "  " + outcome);
     };
     if (debuglevel >= progress::SUBBOX)
@@ -104,53 +67,53 @@ inline EndCoverResult EndCover(const IVector& B0, const MiniScaffold& G0,
                          + "  outcome");
 
     while (!Q0.empty()) {
-        const Pending P = Q0.back();
+        Pending P = std::move(Q0.back());
         Q0.pop_back();
-        const IVector& B = P.B;
-        Scaffold S = Init(B, G0);
+        Scaffold& S = P.S;
+        const IVec B = S.E[0];
         ++runs;
-        deepest = std::max(deepest, P.depth);
-
-        std::string outcome, wEnd = "-";   // for the progress report
+        int splitOff = 0;
+        // the scaffolds that Refine splits off, moved to Q0 after every call
+        // and also when a call stops with an exception
+        std::vector<Scaffold> out;
+        auto push = [&]() {
+            for (Scaffold& c : out) { ++splitOff; Q0.push_back({std::move(c), P.depth + splitOff}); }
+            out.clear();
+        };
         try {
-            const std::vector<IVector> Qout = run(S);
-            const int k = static_cast<int>(Qout.size());
-            // The j-th split-off is j splits below B; S.E[0] is k splits below.
-            for (int j = 0; j < k; ++j)
-                Q0.push_back({Qout[static_cast<size_t>(j)], P.depth + j + 1});
-            splits += k;
-
-            result.cover.push_back(S.E.back());
+            Refine(eng, S, eps0, method, debuglevel, out);
+            push();
+            while (S.T() < H) {
+                Extend(eng, S, H, eps0, debuglevel);
+                Refine(eng, S, eps0, method, debuglevel, out);
+                push();
+            }
+            result.cover.push_back(S.E[size_t(S.m())]);
             result.initBoxes.push_back(S.E[0]);
             done += shareOf(S.E[0], B0);
-            deepest = std::max(deepest, P.depth + k);
-            wEnd = progress::sci(wmax(S.E.back()));
-            outcome = "resolved";
-            if (k > 0)
-                outcome += ", E_0 -> " + progress::sci(wmax(S.E[0])) + ", "
-                         + std::to_string(k) + " split off";
-        } catch (const std::exception& ex) {
-            // The scaffold could not be carried to the horizon: split B.
-            IVector lower, upper;
-            if (!halveLongestSide(B, lower, upper)) {
-                if (debuglevel >= progress::SUBBOX)
-                    report(P.depth, B, wEnd, std::string("stopped: ") + ex.what());
-                throw PrecisionLimit(std::string(ex.what())
-                    + "\nThe sub-box of B0 on which this happened (depth "
-                    + std::to_string(P.depth) + " of the subdivision) cannot be"
-                      " halved in double precision.");
+            deepest = std::max(deepest, P.depth + splitOff);
+            if (debuglevel >= progress::SUBBOX) {
+                std::string outcome = "resolved, m=" + std::to_string(S.m());
+                if (splitOff > 0)
+                    outcome += ", E_0 -> " + progress::sci(wmax(S.E[0])) + ", "
+                             + std::to_string(splitOff) + " split off";
+                report(P.depth, B, progress::sci(wmax(S.E[size_t(S.m())])), Q0.size(), outcome);
             }
-            Q0.push_back({upper, P.depth + 1});
-            Q0.push_back({lower, P.depth + 1});
-            ++splits;
-            outcome = std::string("split: ") + ex.what();
+        } catch (const PrecisionLimit&) {
+            throw;
+        } catch (const std::exception& ex) {
+            push();
+            IVec lower, upper;
+            if (!halveLongestSide(S.E[0], lower, upper))
+                throw PrecisionLimit(std::string(ex.what())
+                    + "\nThe sub-box of B0 on which this happened cannot be halved in double precision.");
+            ++stats().splits;
+            Q0.push_back({Init(upper), P.depth + splitOff + 1});
+            Q0.push_back({Init(lower), P.depth + splitOff + 1});
+            if (debuglevel >= progress::SUBBOX)
+                report(P.depth, B, "-", Q0.size(), std::string("split: ") + ex.what());
         }
-
-        if (splits > maxSplits)
-            throw std::runtime_error("EndCover: exceeded maxSplits");
-        if (debuglevel >= progress::SUBBOX) report(P.depth, B, wEnd, outcome);
     }
-
     if (debuglevel >= progress::SUBBOX)
         progress::report("EndCover finished: " + std::to_string(runs)
                          + (runs == 1 ? " scaffold" : " scaffolds") + " processed, deepest level "

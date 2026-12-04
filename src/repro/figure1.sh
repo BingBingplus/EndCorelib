@@ -13,7 +13,9 @@
 #
 #  TOP ROW -- undamped pendulum  x' = y, y' = -sin x
 #
-#      Validated trajectories from (0, y0), y0 in {-2.5, 1.5, 2.0, 2.5}.
+#      Validated trajectories (./EndCoretraj, Lohner's method as in
+#      EndCorelib) from (0, y0), y0 in {2.5, 2.0, 1.5, -2.5}, to the final
+#      times t_f = 4, 30, 30, 2 of the figure.
 #      MATLAB's ode45 gets the y0 = 2.0 orbit qualitatively wrong; run
 #      src/tools/pendulum_ode45.m (MATLAB) or src/tools/plot_pendulum.py (Python)
 #      for the left-hand panel.
@@ -34,7 +36,7 @@ for e in 0.3 0.1 0.02; do
   dir=repro/out/fig1/eijgenraam/eps$e
   mkdir -p "$dir"
   echo "== Eijgenraam, eps=$e =="
-  ( cd "$dir" && "../../../../../$BIN" 3 0 2 0 0 2 x y 0 "x^2" "$e" 20 1 0 -1 1 0 0 )
+  ( cd "$dir" && "../../../../../$BIN" 3 0 0 0 0 2 x y 0 "x^2" "$e" 20 1 0 -1 1 0 0 )
 done
 
 # --- top row: pendulum -----------------------------------------------------
@@ -43,9 +45,11 @@ TRAJ=./EndCoretraj
 if [ -x "$TRAJ" ]; then
   dir=repro/out/fig1/pendulum
   mkdir -p "$dir"
-  for y0 in -2.5 1.5 2.0 2.5; do
-    echo "== pendulum, y0=$y0 =="
-    "$TRAJ" 2 x y y "-sin(x)" 20 20 0.02  0 0  "$y0" "$y0" > "$dir/traj_y$y0.txt"
+  # y(0) and the final time t_f of Figure 1
+  for run in "2.5 4" "2.0 30" "1.5 30" "-2.5 2"; do
+    set -- $run
+    echo "== pendulum, y0=$1, t_f=$2 =="
+    "$TRAJ" 2 x y y "-sin(x)" 20 "$2" 0.02  0 0  "$1" "$1" > "$dir/traj_y$1.txt"
   done
   echo "trajectories in $dir"
 else

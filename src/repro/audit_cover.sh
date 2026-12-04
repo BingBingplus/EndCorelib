@@ -12,7 +12,7 @@
 #  Usage
 #      bash src/repro/audit_cover.sh                all problems, methods 0 1 2
 #      bash src/repro/audit_cover.sh eg1 eij
-#      EPS=0.05 METHODS="0 2" STEPB=3 bash src/repro/audit_cover.sh eg2
+#      EPS=0.05 METHODS="0 2" bash src/repro/audit_cover.sh eg2
 #
 #  Requires:  make             (./EndCorelib)
 #             make EndCoreaudit (./EndCoreaudit)
@@ -30,7 +30,6 @@ done
 
 EPS=${EPS:-0.1}
 METHODS=${METHODS:-"0 1 2"}
-STEPB=${STEPB:-0}
 OUT=repro/out/audit
 mkdir -p "$OUT"
 
@@ -46,7 +45,7 @@ eg6="eg6|3 x y z -y-z x+0.2*y 0.2-5.7*z+x*z|0.9 1.1 1.9 2.1 2.9 3.1|1"
 WANT=${*:-"eij eg1 eg2 eg3 eg4 eg5 eg6"}
 rc=0
 TOP=$PWD
-echo "eps=$EPS stepB=$STEPB order=20"
+echo "eps=$EPS order=20"
 
 for key in $WANT; do
   spec=$(eval "printf '%s' \"\${$key:-}\"")
@@ -57,7 +56,7 @@ EOF
   for m in $METHODS; do
     d=$OUT/${tag}_m$m
     mkdir -p "$d"
-    ( set -f; cd "$d" && "$TOP/$BIN" 3 0 "$m" "$STEPB" 0 $prob "$EPS" 20 "$H" 0 $box \
+    ( set -f; cd "$d" && "$TOP/$BIN" 3 0 "$m" 0 0 $prob "$EPS" 20 "$H" 0 $box \
         > run.txt 2>&1 )
     printf '%-4s H=%-3s method=%d  ' "$tag" "$H" "$m"
     ( set -f; "$AUD" $prob 20 "$H" "$d/E0.txt" "$d/E1.txt" ) || rc=1

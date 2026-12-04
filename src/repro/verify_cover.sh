@@ -74,6 +74,10 @@ PYEOF
     for v in $line; do args="$args $v $v"; done
     "$TRAJ" "$dim" $vars $rhs 20 "$H" 0.05 $args 2>/dev/null | tail -1 >> "$pts"
   done
+  if [ ! -s "$pts" ]; then
+    printf 'FAIL  %-4s no sample images: %s did not run (make EndCoretraj)\n' "$tag" "$TRAJ"
+    rc=1; continue
+  fi
 
   for M in $METHODS; do
     ( cd "$OUT" && "../../../$BIN" 3 0 "$M" 0 0 "$dim" $vars $rhs \

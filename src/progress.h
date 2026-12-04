@@ -11,11 +11,10 @@
 //          the subdivision of B0, wmax(B), wmax of its end-enclosure, the
 //          number of scaffolds still queued, the share of B0 covered so far,
 //          and the outcome (resolved, or split and at which time)
-//      2   one line for every scaffold laid out to the horizon and for
-//          every pass of Refine
+//      2   one line for every phase of Refine (an iteration of its
+//          while-loop), and a summary of the work at the end
 //      3   one line for every stage appended by Extend (t_i, the stage
-//          length, E_i), and the containment self-checks, which should
-//          never fire
+//          length, E_i)
 //
 //  Every line starts with the wall-clock time since the program started.
 //  The reports go to standard error; standard output carries the results
@@ -64,12 +63,12 @@ inline std::string percent(double share) {
 }
 
 // A box as {[a, b],[c, d],...} with `digits` significant digits.
-inline std::string box(const IVector& B, int digits = 6) {
+inline std::string box(const IVec& B, int digits = 6) {
     std::ostringstream os;
     os << std::setprecision(digits) << '{';
-    for (int i = 0; i < B.dimension(); ++i) {
+    for (size_t i = 0; i < B.size(); ++i) {
         if (i > 0) os << ',';
-        os << '[' << B[i].leftBound() << ", " << B[i].rightBound() << ']';
+        os << '[' << B[i].lo << ", " << B[i].hi << ']';
     }
     os << '}';
     return os.str();

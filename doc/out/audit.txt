@@ -1,23 +1,23 @@
 $ make audit
-eps=0.1 stepB=0 order=20
-eij  H=1   method=0  ok    40 boxes, 200 images: 0 boxes miss an image of their sub-box
-eij  H=1   method=1  ok    40 boxes, 200 images: 0 boxes miss an image of their sub-box
+eps=0.1 order=20
+eij  H=1   method=0  ok    56 boxes, 280 images: 0 boxes miss an image of their sub-box
+eij  H=1   method=1  ok    56 boxes, 280 images: 0 boxes miss an image of their sub-box
 eij  H=1   method=2  ok    40 boxes, 200 images: 0 boxes miss an image of their sub-box
-eg1  H=4   method=0  ok    52 boxes, 260 images: 0 boxes miss an image of their sub-box
-eg1  H=4   method=1  ok    53 boxes, 265 images: 0 boxes miss an image of their sub-box
+eg1  H=4   method=0  ok    108 boxes, 540 images: 0 boxes miss an image of their sub-box
+eg1  H=4   method=1  ok    108 boxes, 540 images: 0 boxes miss an image of their sub-box
 eg1  H=4   method=2  ok    56 boxes, 280 images: 0 boxes miss an image of their sub-box
-eg2  H=1   method=0  ok    29 boxes, 145 images: 0 boxes miss an image of their sub-box
-eg2  H=1   method=1  ok    29 boxes, 145 images: 0 boxes miss an image of their sub-box
-eg2  H=1   method=2  ok    31 boxes, 155 images: 0 boxes miss an image of their sub-box
-eg3  H=1   method=0  ok    16 boxes, 80 images: 0 boxes miss an image of their sub-box
-eg3  H=1   method=1  ok    16 boxes, 80 images: 0 boxes miss an image of their sub-box
+eg2  H=1   method=0  ok    46 boxes, 230 images: 0 boxes miss an image of their sub-box
+eg2  H=1   method=1  ok    46 boxes, 230 images: 0 boxes miss an image of their sub-box
+eg2  H=1   method=2  ok    26 boxes, 130 images: 0 boxes miss an image of their sub-box
+eg3  H=1   method=0  ok    32 boxes, 160 images: 0 boxes miss an image of their sub-box
+eg3  H=1   method=1  ok    32 boxes, 160 images: 0 boxes miss an image of their sub-box
 eg3  H=1   method=2  ok    16 boxes, 80 images: 0 boxes miss an image of their sub-box
-eg4  H=1   method=0  ok    8 boxes, 40 images: 0 boxes miss an image of their sub-box
-eg4  H=1   method=1  ok    8 boxes, 40 images: 0 boxes miss an image of their sub-box
-eg4  H=1   method=2  ok    8 boxes, 40 images: 0 boxes miss an image of their sub-box
-eg5  H=1   method=0  ok    1 boxes, 9 images: 0 boxes miss an image of their sub-box
-eg5  H=1   method=1  ok    1 boxes, 9 images: 0 boxes miss an image of their sub-box
-eg5  H=1   method=2  ok    1 boxes, 9 images: 0 boxes miss an image of their sub-box
-eg6  H=1   method=0  ok    48 boxes, 432 images: 0 boxes miss an image of their sub-box
-eg6  H=1   method=1  ok    48 boxes, 432 images: 0 boxes miss an image of their sub-box
-eg6  H=1   method=2  ok    48 boxes, 432 images: 0 boxes miss an image of their sub-box
+eg4  H=1   method=0  ok    20 boxes, 100 images: 0 boxes miss an image of their sub-box
+eg4  H=1   method=1  ok    20 boxes, 100 images: 0 boxes miss an image of their sub-box
+eg4  H=1   method=2  ok    12 boxes, 60 images: 0 boxes miss an image of their sub-box
+eg5  H=1   method=0  ok    8 boxes, 72 images: 0 boxes miss an image of their sub-box
+eg5  H=1   method=1  ok    8 boxes, 72 images: 0 boxes miss an image of their sub-box
+eg5  H=1   method=2  ok    8 boxes, 72 images: 0 boxes miss an image of their sub-box
+eg6  H=1   method=0  ok    96 boxes, 864 images: 0 boxes miss an image of their sub-box
+eg6  H=1   method=1  ok    96 boxes, 864 images: 0 boxes miss an image of their sub-box
+eg6  H=1   method=2  ok    64 boxes, 576 images: 0 boxes miss an image of their sub-box

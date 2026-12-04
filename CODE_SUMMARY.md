@@ -23,803 +23,320 @@ reachable set.
 ```
 EndCorelib/
 ├── src/
-│   ├── types.h            # box utilities + the two core structs (Scaffold / MiniScaffold)
-│   ├── progress.h         # the progress reports selected by `debug` (standard error)
-│   ├── symparse.h         # right-hand-side string pre-processing (optional SymEngine)
+│   ├── core/                  # the validated arithmetic, no outside library
+│   │   ├── interval.h         # intervals with outward rounding, IVec, IMat
+│   │   ├── expr.h             # the right-hand side f, parsed into a tape
+│   │   ├── taylor.h           # the Taylor coefficients f^[i] (and their Jacobians)
+│   │   └── lohner.h           # Lohner's method on a doubleton; the logNorm bound
 │   │
-│   ├── stepAB.h           # ★ StepA / the four StepB variants / tube thresholds / SolutionChain
+│   ├── stepAB.h               # Engine: StepA, admissibility, full enclosures,
+│   │                          #   the tightening of StepB (Lemma 2.1), h_euler
+│   ├── types.h                # the Scaffold / MiniScaffold structs, Init
+│   ├── progress.h             # the progress reports selected by `debug`
+│   ├── symparse.h             # right-hand-side string pre-processing (optional SymEngine)
 │   │
-│   ├── extend.h           # S.Extend(H, ε₀) — append one stage to the scaffold
-│   ├── refine.h           # S.Refine(ε₀) — Evaluate / Bisect / EulerTube /
-│   │                      #   Split / StageFreeze / NeedSplit / CanTerminate
+│   ├── extend.h               # S.Extend(H, ε₀) — append one stage; StepB along a stage
+│   ├── refine.h               # S.Refine(ε₀) — Bisect / EulerTube / Split /
+│   │                          #   StageFreeze / NeedSplit / CanTerminate
+│   ├── endcover.h             # EndCover — the queue of scaffolds
+│   ├── boundary.h             # the Boundary mode; 2-D convex hull for the plots
 │   │
-│   ├── endcover.h         # the EndCover loop (the queue of scaffolds)
-│   ├── boundary.h         # runScaffold (the Extend/Refine driver) + Boundary mode
+│   ├── EndCorelib.cpp         # command line, output levels, output files
 │   │
-│   ├── EndCorelib.cpp     # command line, output levels, output files
-│   │
-│   ├── examples/          # the six problems of Table 1 + the two cases of Figure 1 (.mk)
-│   ├── repro/             # scripts: table2 / figure1 / figure4 / check / verify / audit
-│   │   └── competitors/   # the CAPD reference integrator
-│   ├── tools/             # plot scripts (Python/MATLAB), EndCoretraj, EndCoreaudit, run.sh
-│   ├── doc/               # the scripts that regenerate the guide's examples, tables, figures
-│   └── extras/            # additional diagnostic programs
+│   ├── examples/              # the problems of Table 1 as .mk files
+│   ├── repro/                 # the tables and figures of the paper; the checks
+│   ├── tools/                 # EndCoretraj, EndCoreaudit, plotting scripts
+│   └── doc/                   # the scripts behind the user guide
 │
-├── bin/                   # prebuilt Windows executables and the DLLs they need
-├── doc/                   # the user guide (userguide.tex/.pdf), its figures and program output
-├── repro/                 # Table 2 as printed, notes on the competitors; out/ for results
-└── extras/                # data and figures of the diagnostic programs
+├── bin/                       # prebuilt Windows executables
+├── doc/                       # userguide.tex / .pdf and the outputs it shows
+├── repro/                     # table2_paper.txt, competitors/README.md
+├── Makefile, CMakeLists.txt, config.mk.example
+└── README.md, CODE_SUMMARY.md, CHANGES.md
 ```
 
-**Dependency order** (each layer uses only the ones above it):
-
-```
-types.h  →  progress.h
-types.h  →  stepAB.h  →  extend.h  →  refine.h
-                                        ↓
-                         endcover.h ←  boundary.h  →  EndCorelib.cpp
-```
-
-`progress.h` is used by `extend.h`, `refine.h`, `endcover.h` and `boundary.h`.
+`EndCorelib` and `EndCoretraj` need only a C++17 compiler (SymEngine is
+optional).  CAPD is used by two separate programs only: `EndCoreaudit`, the
+box-by-box check of `make audit`, and `capdref`, the reference integrator of
+`repro/competitors/`.
 
 ---
 
 ## 📚 File by file
 
-### ⭐ Layer 1: infrastructure
+### ⭐ Layer 1: the validated arithmetic (`src/core/`, namespace `ec`)
+
+## 📄 **core/interval.h** — intervals with outward rounding
+
+An `Interval{lo, hi}` encloses a real number.  Every operation computes its
+bounds in round-to-nearest and moves the lower bound one unit in the last
+place down and the upper bound one unit up (`nextDown`, `nextUp`); IEEE 754
+`+ − × ÷ √` are correctly rounded, so the moved bounds enclose the exact
+result.  Nothing depends on the rounding mode of the processor.
+
+| function | what |
+|---|---|
+| `nextUp`, `nextDown` | the neighbouring double (subnormals are stepped over) |
+| `+ − × ÷`, `mulD`, `divD`, `sqr`, `powi`, `sqrt` | interval arithmetic |
+| `exp`, `log`, `sin`, `cos` | Taylor series with a bound on the remainder, after an argument reduction done in interval arithmetic, so the enclosures do not depend on the C library |
+| `piI`, `ln2I` | enclosures of π and ln 2 |
+| `timeDiff(t1, t0)` | an enclosure of the exact difference `t1 − t0` (error-free TwoSum); every step length and every dense-output time goes through it |
+| `hull`, `intersect`, `subset`, `subsetInterior`, `width`, `mid`, `mag`, `mig` | the usual set operations |
+| `IVec`, `IMat` | interval vectors and matrices (`std::vector<Interval>`, row-major matrix) with their products |
+| `wmax(B)` | `wmax(B) = max_i w(B)_i` (Subsection 2.1) |
+| `midVec`, `ballRadius`, `radiusAbout(B, p)` | midpoint; upper bound on `max_{x∈B} ‖x − p‖₂` |
+
+## 📄 **core/expr.h** — the vector field
+
+`VectorField(vars, funs)` parses `f_1 … f_n` with a recursive-descent parser
+into one **tape**: a list of nodes in evaluation order (`CONST VAR ADD SUB NEG
+MUL DIV ADDC MULC SQR SQRT EXP LOG SIN COS`).  Equal subexpressions share one
+node, subexpressions without variables are evaluated once in interval
+arithmetic, and nodes that no `f_i` uses are pruned.  `x^p` with an integer
+`p` is a product (binary powering), other powers are `exp(p log x)`.  A
+decimal constant such as `0.056` is enclosed by the two doubles next to it,
+so the cover is rigorous for the exact decimal value.  Functions: `sin cos
+tan exp log` (or `ln`) `sqrt sqr`, and the constant `pi`.
+
+## 📄 **core/taylor.h** — the Taylor coefficients `f^[i]`
+
+`TaylorSeries(f)`; `compute(x0, K, withDer)` runs series arithmetic on the
+tape: with `x_[0] = x0` and `x_[i+1] = (f(x))_[i] / (i+1)` it produces the
+normalised Taylor coefficients `x_[i] = f^[i](x0)` (Subsection 2.2), `x0` a
+point or a box.  With `withDer` every coefficient also carries its `n`
+partial derivatives with respect to `x0` (first-order forward mode), i.e.
+the Jacobians `J_{f^[i]}(x0)` that Lohner's method needs.
+`coef(v, i)`, `dcoef(v, i, j)` read the results; `evalField(x, fx, J)` gives
+`f(x)` and, optionally, `J_f(x)`.
+
+## 📄 **core/lohner.h** — Lohner's method and the logNorm bound
+
+| item | what |
+|---|---|
+| `logNormBound(A)` | an upper bound on `μ₂(A)` for every matrix in the interval matrix `A`, i.e. on the largest eigenvalue of `(A + Aᵀ)/2` (Subsection 2.4).  `n ≤ 2`: closed form in interval arithmetic.  `n ≥ 3`: the symmetric midpoint is diagonalised (Jacobi), the interval matrix is transformed with that basis (inverse enclosed rigorously), and Gershgorin's theorem bounds the eigenvalues |
+| `normBound(v)` | upper bound on `‖v‖₂` |
+| `struct Doubleton` | the set `X = x + C r0 + B r` (`x` a point, `C` a point matrix, `r0 = E0 − m(E0)`, `B` near-orthogonal with `Binv` enclosing `B⁻¹`, `r` an interval vector), its time `t`, and its box hull `hull`.  `init(E0)` |
+| `struct StepData` | what dense output needs from one step |
+| `struct LohnerParams` | the order `k` (20), the step tolerance (`1e-21`), the reorganisation factor (20) |
+| `Lohner::step(D, tMax, sd)` | one step of Lohner's method, to at most `tMax` |
+| `Lohner::denseAt(sd, t)` | the enclosure at a time `t` inside the last step, from the same expansion |
+| `Lohner::enclose(xx, h, K, F, rem)` | a full enclosure of a step: `F` with `Σ_{i<K} [0,h]^i f^[i](xx) + [0,h]^K f^[K](F) ⊆ F` (the admissibility test (2.2)), found by iteration from a predicted remainder |
+| `Lohner::boxSeries()` | the Taylor series object for boxes, used by `Engine::fullEnclosure` |
+
+One step: the Taylor polynomial of order `k` is expanded around a point `xc`
+of the hull, `φ(h, z) = T(xc) + J (z − xc) + Rem`, `J` the Jacobian of the
+polynomial over the hull, and
+
+```
+X' = [T(xc) + Rem + J(x − xc)] + (J C) r0 + (J B) r .
+```
+
+The interval parts of the bracket and of `J C` go into `r`; the new `B` is
+the Q of a QR decomposition of `J B` (columns ordered by size, Gram–Schmidt in
+interval arithmetic, so `Bᵀ` encloses `B⁻¹`).  When `r` has grown 20 times
+wider than `r0`, `B r` is folded into `C r0`.  The step size is the one of
+the classical step control: the last term of the expansion, of the solution
+and of its Jacobian, stays below the tolerance.
 
 ---
 
-## 📄 **types.h** — box utilities and the core structs
+### ⭐ Layer 2: the one-step algorithms of the paper
 
+## 📄 **stepAB.h** — `class Engine` and `hEuler`
 
-### Box utilities
+`Engine(f, k)` holds the vector field, the order `k` (the command-line
+`order`, 20 in the paper), one `ec::Lohner` and two `ec::TaylorSeries`.
 
-| function | paper | description | in | out |
-|------|---------|------|------|------|
-| `hullBox(B1, B2)` | `Box(B1 ∪ B2)` | smallest axis-aligned box containing both | two IVector | IVector |
-| `IntersectB(B1, B2)` | `B1 ∩ B2` | coordinatewise intersection; keeps `B1[i]` when a coordinate comes out empty | two IVector | IVector |
-| `wmax(B)` | `wmax(B)` | largest edge width `max_i w(B)_i` | IVector | double |
-| `wmin(B)` | `wmin(B)` | smallest edge width | IVector | double |
-| `midpoint(B)` | `m(B)` | midpoint, as a plain vector of doubles | IVector | vector\<double\> |
-| `halveLongestSide(B, lower, upper)` | — | the two halves of B along a longest side whose midpoint is a double strictly inside it; false when there is none | IVector | bool, two IVector |
-| `euclideanRadius(B)` | `½·wmax(Ball(B))` | radius of the smallest **Euclidean ball** containing B, `‖w(B)‖₂ / 2` | IVector | double |
+| member | paper | what |
+|---|---|---|
+| `stepA(E0, H, δ, Fwide)` | Subsection 4.1, Lemma 4.1 | the while-loop of StepA: `F₁ ← Σ_{i<k} [0,H]^i f^[i](E0) + Box(δ)`, `M ← (‖f^[k](F₁)_j‖)_j`, `h ← min{H, min_j (δ/M_j)^{1/k}}`, `H ← H/2`, and the final `F₁ ← Σ_{i<k} [0,h]^i f^[i](E0) + [0,h]^k f^[k](F₁)`; `D_i = f^[i](E0)` is computed once and the sums use Horner's rule.  Returns `(h, F₁)`; `Fwide` receives `F₁` before the last line |
+| `admissible(E0, h, F₁, F)` | eq. (2.2) | is `(E0, h, F₁)` admissible?  `F` receives the contracted enclosure |
+| `fullEnclosure(E, h, F)` | eq. (2.2) | an admissible full enclosure of the step `(E, h)` |
+| `tighten(E0, h, F₁, μ, E1)` | Subsection 4.2, Lemma 2.1 | `E1 ∩ Box(B)`, `Box(B) = Box_{q0}(r0) + h^k f^[k](F₁)`, `q0 = Σ_{i<k} h^i f^[i](m(E0))`, `r0 = max_{x∈E0}‖x − m(E0)‖₂ e^{μh}` |
+| `logNorm(B)` | Subsection 2.4 | upper bound on `μ₂(J_f(B))` |
+| `normF2(B)` | Lemma 2.2 | upper bound on `‖f^[2](B)‖ = ‖J_f(B) f(B)‖/2` |
+| `field(B)`, `jacobian(B)` | | `f(B)`, `J_f(B)` |
+| `lohner()` | Subsection 4.2 | the `ec::Lohner` used as StepB |
 
-**Empty intersections in `IntersectB`.**  Both arguments enclose the same
-solution set, so an empty coordinate can only come from outward rounding;
-keeping `B1[i]`, itself a valid enclosure, is sound.
+`hEuler(H, M, μ, δ)` is the tube threshold `h_euler` of equation (2.6)
+(Lemma 2.2), with the three cases `μ > 0`, `μ = 0`, `μ < 0`.
 
-**`euclideanRadius`.**  Lemma 2.1 is stated in the Euclidean norm, so every
-ball radius is the radius `|w(B)|₂/2` of the circumscribed ball; all ball
-radii in the code go through this function.
+## 📄 **types.h** — the scaffold
 
-### Derivatives and the logarithmic norm
-
-| function | paper | description | in | out |
-|------|---------|------|------|------|
-| `computeJacobian(f, B)` | `J_f(B)` | Jacobian over a box, from a degree-2 jet | IMap, IVector | IMatrix |
-| `logNorm(J, n)` | `μ(A) = μ₂(A)` | upper bound on the logarithmic norm (Subsection 2.4) | IMatrix, dimension | double |
-
-**Two paths in `logNorm`:**
-
-- `n == 2`: closed form.  The largest eigenvalue of the symmetric part
-  `(J+Jᵀ)/2` is `(a+d)/2 + sqrt(((a-d)/2)² + b²)` with
-  `a=J₀₀, d=J₁₁, b=(J₀₁+J₁₀)/2`.
-- `n > 2`: the Euclidean logarithmic norm.
-
-**Why μ may be negative.**  Unlike a p-norm, `μ(A)` can be negative, which is
-why the paper uses it in place of a Lipschitz constant: a contracting flow
-gets a **contracting** bound instead of an exponentially growing one.
-
-### String utilities
-
-| function | description | example |
-|------|------|------|
-| `Convert_to_IMap(SVar, SFun)` | assembles the map string the parser expects | `{x,y}, {y, -x}` → `"var:x,y;fun:y,-x;"` |
-
-### Struct 1: `MiniScaffold` — `G[i]` (Subsection 5.1, [G1]–[G5])
-
-```cpp
-struct MiniScaffold {
-    std::vector<double>  mu;      // μ^i : logNorm bound of each mini-step     [G4]
-    double               delta;   // δ_i : current tube tolerance              [G5]
-    double               hTube;   // h^i_euler : tube step-size threshold      [G5]
-    int                  ell;     // ℓ_i : this stage holds 2^ℓ_i mini-steps   [G2]
-    std::vector<IVector> E;       // **E**^i : 2^ℓ_i + 1 mini end-enclosures   [G3]
-    std::vector<IVector> F;       // **F**^i : 2^ℓ_i mini full enclosures      [G3]
-    int                  nTube;   // tube segments made by the last EulerTube(i)
-};
-```
-
-
-
-### Struct 2: `Scaffold` — `S = (t, E, F, G)` (Subsection 3.2)
-
-```cpp
-struct Scaffold {
-    std::vector<double>       t;  // S.t = (t₀ < t₁ < ... < t_m)
-    std::vector<IVector>      E;  // S.E = (E₀, ..., E_m)
-    std::vector<IVector>      F;  // S.F = (F₁, ..., F_m)
-    std::vector<MiniScaffold> G;  // S.G = (G₁, ..., G_m)
-
-    int    m() const;             // S.m — the number of stages
-    double T() const;             // S.T = t.back() — the current final time
-};
-```
-
-**Stage i is the admissible quad** `(E_{i-1}, Δt_i, F_i, E_i)` with
-`Δt_i = t_i - t_{i-1}`, and every `E_i` contains `End(E₀, t_i)`.
-
-`Init(B, G0)` is `Init(B)` of Subsection 3.3: the 0-stage scaffold with
-`S.E[0] = B`, whose mini-scaffold starts from `G0`.
-
-### Struct 3: `CoverResult`
-
-```cpp
-struct CoverResult {
-    std::vector<IVector> E0;    // the initial sub-boxes that were integrated
-    std::vector<IVector> C;     // the ε-cover (the paper's C)
-    IVector              hull;  // Box(C), the B1 column of Table 2
-};
-```
-
----
+| item | paper | what |
+|---|---|---|
+| `halveLongestSide(B, lower, upper)` | Subsection 5.3 | the two halves of `B` along a longest side; `false` when no side can be halved in double precision |
+| `ballBox(q, r)` | | the box `q ± r` |
+| `boxString(B)` | | `{[a, b],[c, d],...}` |
+| `struct MiniScaffold` | Subsection 5.1, [G1]–[G5] | `G[i] = ((ℓ_i, E^i, F^i), μ^i, (δ_i, h^i_euler))`: `ell`, `E` (`2^ℓ+1` boxes), `F`, `mu` (entries `1..2^ℓ`), `delta`, `hEuler`, and `tubed` |
+| `struct Scaffold` | Subsection 3.2 | `S = (t, E, F, G)` indexed `0..m` as in the paper; `m()`, `T()`.  `D[i]` is the Lohner set at `t_i`, from which StepB continues; `stale` says that `E[0]` changed since the stages were computed |
+| `Init(B)` | Subsection 3.3 | the 0-stage scaffold with `S.E[0] = B` |
+| `struct CoverResult` | | `E0` (the initial sub-boxes), `C` (the cover), `hull` (`B1 = Box(C)`) |
 
 ## 📄 **progress.h** — progress reports
 
-**What it does.**  Formats and prints the reports that the `debug` argument
-selects.  Every line goes to standard error, prefixed with the wall-clock
-time since start-up, so standard output still holds only the results.
+`debug = 1`: one line per scaffold taken from the queue (number, depth of
+its initial box, `wmax(B)`, `wmax(E_m)`, queue length, share of `B0`
+covered, outcome).  `debug = 2`: also one line per phase of Refine and a
+summary of the work at the end.  `debug = 3`: also one line per stage
+appended by Extend.  All reports go to standard error, each line starting
+with the wall-clock time.
 
-| function | description |
-|------|------|
-| `progress::elapsed()` | seconds since the first call (made at the top of `main`) |
-| `progress::report(text)` | prints one line with the elapsed time in front |
-| `progress::sci(x)`, `num(x)`, `percent(s)`, `box(B)` | number and box formatting |
+## 📄 **symparse.h** — right-hand-side pre-processing
 
-| `debug` | reported by | what |
-|------|------|------|
-| 1 | `EndCover`, `BoundaryCover` | one line per scaffold taken from the queue (and one per face in Boundary mode) |
-| 2 | `ExtendToHorizon`, `Refine` | one line per scaffold laid out, one per pass of Refine |
-| 3 | `Extend`, `EulerTube` | one line per stage; containment checks; tube restarts |
-
----
-
-## 📄 **symparse.h** — right-hand-side string pre-processing
-
-**What it does.**  Puts a user-written expression into the form the
-right-hand-side parser accepts.
-
-| function | description | in | out |
-|------|------|------|------|
-| `rewrite_scientific(s)` | constants in scientific notation become quotients, which the parser evaluates in interval arithmetic | `"2.5e-3*x"` → `"(2.5/10^3)*x"` | string |
-| `basic_sanitize(s)` | strips whitespace, inserts implicit products after a constant or `)`; digits inside a name stay in the name | `"2x + 3(y)"` → `"2*x+3*(y)"` | string |
-| `expand_expression(s)` | entry point: `rewrite_scientific`, then optional SymEngine expansion, then `basic_sanitize` | string | string |
-
-**Compile switch.**  With `-DHAVE_SYMENGINE` the SymEngine path is used
-(`^` ↔ `**` conversion plus `expand`); otherwise only the light clean-up runs.
-
-**Note.**  SymEngine rewrites expressions, e.g.
-`x-x^3/3-y+0.5` → `0.5+x-y+(-1/3)*x^3`.  The rewritten form is what the header
-line prints.  Interval evaluation depends on that form, so the two paths can
-give different covers for the same input (Eg2 `(1-x^2)*y-x` and Eg5 Lorenz do).
-The examples and the scripts of `repro/` are therefore written in the
-multiplied-out form, which gives the same numbers on both paths.
-
-**Constants.**  The parser reads a decimal such as `0.1` as the nearest
-double, an interval of width zero; a quotient such as `1/10` or `8/3` is
-evaluated in interval arithmetic and encloses the exact value.
-
----
-
-### ⭐ Layer 2: the one-step algorithms
-
----
-
-## 📄 **stepAB.h** — StepA / StepB / tube thresholds / SolutionChain
-
-**What it does.**  The whole one-step machinery of the paper: Subsection 4.1
-(StepA), equation (2.2) (admissibility), Subsection 4.2 (StepB), Subsection
-2.4 (the ball of Lemma 2.1), equation (2.6) (`h_euler`), and **how a chain of
-mini-quads is evaluated** (`SolutionChain`).
-
-### Taylor polynomial of a step (Subsection 2.2)
-
-| function | description | in | out |
-|------|------|------|------|
-| `taylorPolyOverStep(f, E, h, k)` | `P(E,h) = Σ_{i<k} [0,h]^i f^[i](E)`, evaluated by Horner as Subsection 4.1 suggests | IMap, start box, step, order | IVector |
-
-### StepA — two entry points, one algorithm (Subsection 4.1, Lemma 4.1)
-
-`StepA(E₀, H, δ) → (h, F₁)`, where `(E₀, h, F₁)` is a δ-admissible triple with
-`h ≤ H`.  Admissibility is the inclusion of equation (2.2):
-
-```
-Σ_{i<k} [0,h]^i f^[i](E₀) + [0,h]^k f^[k](F₁)  ⊆  F₁
-```
-
-| function | description | in | out |
-|------|------|------|------|
-| `StepA(f, E0, H, delta, k=STEPA_ORDER)` | **chooses** h as large as Lemma 4.1 allows, then certifies F₁ | IMap, E₀, upper bound H, δ, order | `pair<double h, IVector F1>` |
-| `StepAatStep(f, E, h, delta, k=STEPA_ORDER)` | **h is already fixed** (by a scaffold stage, or by StepA itself); only the full enclosure is wanted | as above with h fixed | IVector F₁ |
-
-**Pseudo-code** (line by line as in the paper):
-
-```
-h ← 0
-While (H > h)
-    F₁ ← Σ_{i<k} [0,H]^i f^[i](E₀) + Box(δ)          ← Horner
-    M  ← ( ‖f^[k](F₁)‖₁, ..., ‖f^[k](F₁)‖ₙ )
-    h  ← min{ H, minᵢ (δᵢ / Mᵢ)^{1/k} }               ← Lemma 4.1
-    H  ← H / 2
-F₁ ← Σ_{i<k} [0,h]^i f^[i](E₀) + [0,h]^k f^[k](F₁)   ← last line: the contraction
-Return (h, F₁)
-```
-
-**★ The last line is the point.**  It replaces the inflated candidate `F₁` by
-the (narrower) set the inclusion actually certifies.  Both entry points end
-with it, so wherever the scaffold needs an admissible full enclosure it goes
-through the same StepA; there is no second mechanism.
-
-### The four StepB variants (Subsection 4.2)
-
-StepB upgrades an admissible triple `(E₀, h, F₁)` to a quad
-`(E₀, h, F₁, E₁)`.  **StepB is Lohner's method**: the centred term
-
-```
-( Σ_{i<k} h^i J_{f^[i]}(E₀) ) · (E₀ − m(E₀))
-```
-
-is a **matrix acting on E₀**, and it is kept in that form — a doubleton
-
-```
-E₁ = q₁ + C₁·r₀ + B₁·r₁
-```
-
-with a QR-preconditioned frame — instead of being re-enclosed in an
-axis-aligned box.  Re-enclosing once per step is exactly the wrapping effect.
-
-| value | function | description |
-|----|------|------|
-| 0 | `stepBlohner(f, degree, h, B0)` | Lohner's method |
-| 1 | `stepBlohnerWithMu(f, degree, h, B0, mu)` | Lohner's method ∩ the ball of Lemma 2.1 |
-| 2 | `stepBlohnerHOWithMu(f, degree, h, B0, mu)` | Lohner's method (higher-order a-priori enclosure) ∩ the ball |
-| 3 | `stepBlohnerHO(f, degree, h, B0)` | as 2, without the ball |
-
-| helper | description |
-|---------|------|
-| `StepB(f, degree, h, B0, mu, stepBtype)` | dispatcher over the four |
-
-The four values of `stepBtype` are listed in the options summary at the end;
-the default is 0.
-
-### The ball of Lemma 2.1 (Subsection 2.4)
-
-| function | description | in | out |
-|------|------|------|------|
-| `logNormBallTighten(f, order, h, E0, mu, dim, E)` | tightens E with `Ball_{x₁(h)}(r₀e^{μh})` | `r₀ = euclideanRadius(E₀)`, `x₁` the trajectory through `m(E₀)` | IVector |
-
-When the ball cannot be computed, E is returned unchanged, i.e. not tightened.
-
-### Tube step-size thresholds (equation (2.6), Lemma 2.2)
-
-| function | description | in | out |
-|------|------|------|------|
-| `hEuler(H, M, mu, delta)` | the Euler tube threshold | stage length, `‖f^[2]‖`, μ, δ | double |
-| `computeHTube(f, F, H, delta, mu, tubedegree, degreeAvail)` | `h_euler` with `M = ‖J_f(F)·f(F)‖/2 ≥ ‖f^[2](F)‖` | — | double |
-
-```
-                  ⎧ min{H, μδ / (M(e^{μH}−1))}             μ > 0
-h_euler(H,M,μ,δ) = ⎨ min{H, δ / (MH)}                       μ = 0
-                  ⎩ min{H, 2μδ / (2M(e^{μH}−1) − μ²δ)}     μ < 0
-```
-
-exactly as in (2.6).  While `0 < h ≤ h_euler` the Euler polygon stays inside the
-δ-tube of the exact trajectory.  `M = 0` (the Euler polygon is exact) gives
-`H`; a return value of `0` means "no usable tube at this stage", which is what
-an overflowing `e^{μH}` amounts to.  `EulerTube` follows the Euler polygon, so
-this is the only threshold; the command line accepts `tubedegree` 0 or 1 only.
-
-### ★ `SolutionChain` — how a chain of mini-quads is evaluated
-
-A stage of the scaffold is a chain of admissible mini-quads (equation (5.1)):
-
-```
-E_{i−1} → Quad[i,1] → ... → Quad[i,2^ℓ_i] → E_i
-```
-
-The paper prescribes what each mini-quad **contains**, not how the chain is
-**evaluated**.  Evaluating it one box at a time — take StepB, store the hull,
-start the next mini-step from that hull — re-encloses the parallelepiped of
-the centred term at every mini-step, and that is the wrapping effect.
-
-`SolutionChain` instead carries a single doubleton
-
-```
-E_j = q_j + C_j·r₀ + B_j·r_j
-```
-
-anchored at `E₀` throughout, so `E_j` is the **accumulated affine map `A_j`
-applied to the original `E₀`**.  A hull is taken only when some `E_j` is
-**reported**, and a reported hull is never fed back into the propagation.
-
-| member | description | in | out |
-|---------|------|------|------|
-| `SolutionChain(f, order, E0, stepBtype)` | construct, anchored at E₀; `stepBtype` picks the representation (as in StepB) | — | — |
-| `restart(E0)` | start again at a new (smaller) E₀ from `t = 0`; used after `Split` | IVector | — |
-| `proposedStep()` | the length of the last step, a guide to the next one | — | double |
-| `step(hmax)` | advance by at most hmax: the step StepB's error control chooses, capped at hmax, or exactly hmax when the last step was already longer | double | bool |
-| `marchTo(t)` | reach t exactly, halving any step that fails | double | bool |
-| `hull()` / `time()` | the current hull / the current time | — | — |
-
-**"Take one step" is the only primitive.**  There is no time map on the chain,
-no "integrate straight to some instant".  The scaffold is laid out one step at
-a time — each step is a stage, or a mini-step of one — so `step()` is the only
-action needed.
-
-**A step that fails is rolled back.**  `step()` does not throw; it puts the
-doubleton back exactly as it was and returns `false`, and the caller
-(`Extend` / `marchTo`) halves the step and tries again.  The doubleton itself
-is never re-enclosed.
-
-**Landing exactly.**  The reported box must be the solution at the target
-instant, so the final piece shorter than one step is covered by
-`step(remaining)` **exactly**.  The error control picks every step afresh and
-may pick a longer one than the last, so a step it chooses is capped at `hmax`
-(the solver's maximal step); without the cap a step could run past the target
-time, and a stage past the step that StepA certified.
-
-**Not copyable.**  The chain owns `m_f` (declared before the propagator) and
-`= delete`s the copy operations.
+`expand_expression(s)`: constants in scientific notation become quotients
+(`2e-1 → (2/10^1)`); without SymEngine, white space is removed and implicit
+products are made explicit (`2x → 2*x`, `(x+1)(y-1) → (x+1)*(y-1)`); with
+SymEngine (`-DHAVE_SYMENGINE`) every `f_i` is multiplied out into monomials.
 
 ---
 
 ### ⭐ Layer 3: the two scaffold methods
 
----
-
 ## 📄 **extend.h** — `S.Extend(H, ε₀)` (Section 4)
 
-**What it does.**  Appends one stage to the scaffold.
-
-```cpp
-inline void Extend(IMap f, Scaffold& S, SolutionChain& chain,
-                   double eps0, double delta, int degree, double H,
-                   int stepBtype, int tubedegree, int dim, int debuglevel);
-
-inline void ExtendToHorizon(...);   // While (S.T < H) Extend(...)
-inline void RebuildScaffold(...);   // drop the time grid and lay a new one from E₀
+```
+(h, F_{m+1})  ← StepA(S.E[m], H − S.T, ε₀)
+E_{m+1}       ← StepB(S.E[m], h, F_{m+1})  ∩ F_{m+1},  tightened by Lemma 2.1
+G_{m+1}       ← ((0, (S.E[m], E_{m+1}), (F_{m+1})), μ, (ε₀, h_euler))
 ```
 
-**StepA bounds the stage length from above.**
+StepB is Lohner's method.  It continues from the Lohner set `S.D[m]` stored
+at `t_m` (not from the box `S.E[m]`), so the propagation from `E_0` to `t_m`
+is one chain of Lohner steps; the new set is stored as `S.D[m+1]`.  The stage
+ends at `min(T + h, H)`; when rounding makes the stage a little longer than
+`h`, its full enclosure is certified again for the exact length.
 
-
-**Seven steps** (line by line against the paper's pseudo-code):
-
-| step | action | paper |
-|------|------|------|
-| 1 | `(h, F_A) ← StepA(E_m, H - t_m, ε₀)`, the **upper bound** on the step | Subsection 4.1 |
-| 2 | `chain.step(h)`: StepB takes one step, no longer than h; halved if it fails | Subsection 4.2 |
-| 3 | `F₁ ← StepAatStep(E_m, Δt, ε₀)` (`F_A` reused when `Δt = h`) | eq. (2.2) |
-| 4 | `μ ← logNorm(J_f(F₁))` | eq. (2.3) |
-| 5 | `E₁ ← chain.hull() ∩ F₁` (stepB=1/2 also intersect the ball of Lemma 2.1) | Subsection 4.2 |
-| 6 | `h_tube ← computeHTube(F₁, Δt, δ, μ, tubedegree)` | eq. (2.6) |
-| 7 | append `t_{m+1}, F_{m+1}, E_{m+1}` and initialise `G_{m+1}` | Section 4 |
-
-**Initial values of the new mini-scaffold:** `ℓ = 0` (one mini-step),
-`E = {E₀, E₁}`, `F = {F₁, F₁}`, `mu = {μ, μ}`, `nTube = 1`.
-
-**Checks under `debuglevel ≥ 3`** (these should never fire): `E₀ ⊆ F₁`,
-`E₁ ⊆ F₁`.  At the same level every appended stage is reported (`t`, the
-stage length, `E`); `ExtendToHorizon` reports each finished layout at
-`debuglevel ≥ 2`.  A failure message names the time reached, e.g.
-`Extend: StepB cannot advance at t=26.583 (H=100)`.
-
----
+| item | what |
+|---|---|
+| `stepB(eng, D, tEnd, pts, at)` | Lohner steps from `D` to `tEnd`, with the enclosures at the times `pts` by dense output |
+| `Extend(eng, S, H, ε₀, debug)` | the subroutine above |
+| `failedAt(...)` | the message of a failure: what failed and at which time |
+| `Stats`, `stats()` | work counters (Lohner steps, stage walks, phases, splits, bisections, EulerTube calls), printed at `debug ≥ 2` |
 
 ## 📄 **refine.h** — `S.Refine(ε₀)` (Section 5, **the main algorithm**)
 
-**What it does.**  Refines `S.E` and `S.F`, keeping `S.t` fixed, until
-`wmax(S.E[m]) ≤ ε₀` (the scaffold is then **ε₀-small**).
-
-### Constants and enum
-
-```cpp
-enum RefineMethod {
-    REFINE_TUBE      = 0,   // Bisect + EulerTube + Split (the Refine of Section 5, **default**)
-    REFINE_BISECT    = 1,   // Bisect + Split, tube switched off
-    REFINE_SPLITONLY = 2    // Split only; the stages are the steps StepB takes
-};
-
-
 ```
-
-`ℓ_i` controls how fine a grid `EulerTube` works on, and the bound of Lemma 6.1
-is reached well inside this limit.
-
-### `Evaluate` — walk the scaffold again, on the grid it already has
-
-```cpp
-inline void Evaluate(Scaffold& S, IMap f, SolutionChain& chain, int degree,
-                     int stepBtype, int dim, double stepAdelta);
-```
-
-Refine changes two things about a scaffold: `Split` halves `E₀`, and `Bisect`
-asks for stage i to be crossed in `2^{ℓ_i}` mini-steps instead of one.
-`Evaluate` is what makes either of them take effect.
-
-**It fills** `G[i].E[j]`, `G[i].F[j]`, `G[i].mu[j]` for every stage i and
-mini-step j, plus `S.E[i]` and `S.F[i]`.
-
-**One chain, all the way.**  After `chain.restart(S.E[0])` it uses
-`marchTo(t_j)` to land exactly on each mini-step time.  No time map, no second
-chain, and the doubleton is never re-enclosed.
-
-**Each mini-step is certified on its own:**
-`F[j] = StepAatStep(f, E[j-1], h₁, δ)`.  Halving the step narrows the full
-enclosure `F` and with it `μ`, so the criteria of Subsection 5.3 are met
-sooner and the tube of Theorem 5.1 has a finer grid to lie on.  The stage's own
-`S.F[i]` was certified over the whole stage from a box no smaller than this
-one, so it is equally valid for a single mini-step.
-
-**Refining only tightens.**  The time grid does not move.  What the scaffold
-already holds encloses the **same solution sets** under an `E₀` that was no
-smaller, so the new values are intersected into the old ones.
-
-### `Bisect(i)` (Subsection 5.1)
-
-```cpp
-inline bool Bisect(Scaffold& S, int idx, int levels = 1);   // false = ELL_MAX reached
-```
-
-**★ For the Lohner propagation, Bisect is a step-size halving with the
-intermediate point inserted.**  The span `[t_{i-1}, t_i]` of stage i does not
-change, but it is crossed in **twice as many, half as long** steps, and each of
-them is certified by StepA on its own, so the full enclosures `F^i` shrink with
-the step — that, rather than the end-enclosure of the stage, is what Bisect
-buys.
-
-Bisect only refines the **grid** (`ℓ_i += levels`); the finer chain of
-mini-quads is produced by the next `Evaluate`, with the same doubleton, rather
-than by re-integrating box by box — the latter would re-introduce the wrapping
-effect.
-
-**The `levels` argument.**  Refine already knows how fine the grid has to
-become for Lemma 2.2 to hold (`ceil(log2(h / h_tube))`), so it gets there in
-one move instead of one level per phase.
-
-### `EulerTube(i)` (Subsection 5.2, Theorem 5.1)
-
-```cpp
-inline int EulerTube(Scaffold& S, int idx, int dim, IMap f, int debuglevel);
-                                                    // returns the number of segments
-```
-
-With `E^i[0] ⊆ Ball_{q₀}(r₀)`, μ a logNorm bound on the stage, and
-`h₁ = Δt_i / 2^ℓ_i`:
-
-| Theorem 5.1 | formula | used as |
-|-------------|------|------|
-| (a) | `Ball_{q_j}(r₀ e^{jμh₁} + δ)` | end-enclosure → intersected into `G.E[j]` |
-| (b) | `Box(Ball_{q_{j-1}}(r), Ball_{q_j}(r))`, `r = δ + max(r_{j-1}e^{μh₁}, r_{j-1})` | full enclosure → intersected into `G.F[j]` |
-
-where `q₀, q₁, ...` is the Euler polygon of step size `h₁`.
-
-**Condition (2.7) and tube segments.**  Theorem 5.1 applies only while the
-Euler point `q_{j-1}` lies in the current end-enclosure `E^i[j-1]`
-(Subsection 2.6).  When that test fails the tube is **restarted** at the
-midpoint of `E^i[j-1]`; each restart begins a new **tube segment**, the count
-goes into `G.nTube`, and they add up to `N^tube(S)` in the stopping criteria.
-
-**Which μ.**  Theorem 5.1 needs **one** μ for the whole tube, so the largest of
-the stage's mini-step bounds is taken (skipping the sentinel at index 0).
-
-`r₀` is `euclideanRadius(box)`: Lemma 2.1 and Theorem 5.1 are both in the
-Euclidean norm, so every ball radius is that of the circumscribed ball.
-
-### `Split()` (Subsection 5.3)
-
-```cpp
-inline bool Split(Scaffold& S, std::vector<IVector>& Qout);
-```
-
-Splits `S.E[0]` into two sub-boxes `E0+` and `E0-` by halving it along a
-longest side.  `E0+` replaces the initial end-enclosure, `S.E[0] ← E0+`.
-`E0-` is the initial box of a new scaffold; it is pushed into `Qout`, which
-Refine returns, and Refine goes on with `S`.  Returns false, leaving `S` as
-it is, when no side of `S.E[0]` can be halved in double precision
-(`halveLongestSide`).
-
-### `Reevaluate` — the scaffold after its `E₀` has changed
-
-```cpp
-inline bool Reevaluate(Scaffold& S, IMap f, SolutionChain& chain, double eps0,
-                       int degree, int stepBtype, int tubedegree, int dim,
-                       int debuglevel);   // true = a new grid was laid out
-```
-
-| case | what happens | why |
-|------|------|------|
-| some stage has been bisected (`ℓ_i > 0`) | `Evaluate()`, **keeping the time grid** | the grid carries Bisect's work |
-| nothing has been refined | `RebuildScaffold()`, **a new grid** | nothing to keep, and a smaller box admits longer steps |
-
-Refine calls it on `S` after every `Split`.
-
-### The three stopping criteria (Subsection 5.3)
-
-| function | paper | formula | meaning |
-|------|------|------|------|
-| `muMaxOf(S)` | `μ_max` | | the global logNorm bound of the scaffold, item [G4] |
-| `nTubeOf(S)` | `N^tube(S)` | `Σ_i max(1, G[i].nTube)` | total tube segments over all stages |
-| `StageFreeze(S, i, eps0)` | eq. (5.4) | `e^{μ_max·T}·δ_i·N^tube < ε₀/8` | once true, stage i is not refined further |
-| `NeedSplit(S, eps0, dim)` | eq. (5.5) | `e^{μ_max·T}·wmax(E₀) > ε₀/(2√n)` | true means `E₀` has to be split |
-| `CanTerminate(freezeFlag, needSplit)` | eq. (5.6) | `(∧_i FreezeFlag[i]) ∧ ¬NeedSplit()` | Refine may wrap up |
-
-### `Refine`
-
-```cpp
-inline std::vector<IVector> Refine(Scaffold& S, int dim, IMap f, SolutionChain& chain,
-                                   int method, int stepBtype, int degree,
-                                   double eps0, int tubedegree, int debuglevel);
-                                   // returns Qout, the initial boxes of the
-                                   // split-off scaffolds
-```
-
-**Early return.**  If `wmax(S.E.back()) ≤ ε₀` already holds, Refine returns at
-once, without a single `Evaluate`, and `Qout` is empty.
-
-**Handing the chain back.**  When Refine returns, `chain` is anchored at the
-current `E₀` and standing at `S.T`, so the next `Extend` can carry straight on.
-
-**The main loop** (parts A / B / C of Section 5):
-
-```
-tubes()                                    ← EulerTube on every stage fine enough
+Qout ← {};  FreezeFlag[i] ← False for all i
 While (S is not ε₀-small)
-    ── Part A: refine every stage that is not frozen        (method 0 / 1)
-       If (StageFreeze(i))              FreezeFlag[i] ← 1, skip        (5.4)
-       If (h_i ≤ h^i_euler and tube on) δ_i ← δ_i/2; update h^i_euler  ([G5])
-       Bisect(i, levels)                                              (5.1)
-         — freeze the stage when ELL_MAX is out of reach
-       Bisected → Evaluate()   ← refining takes effect only on a new walk
-       tubes()
-    ── Part B: If (NeedSplit()) { Qout.push(S.Split()); Reevaluate() }   (unconditional for method 2)
-    ── Part C: If (CanTerminate() and still too wide) { Qout.push(S.Split()); Reevaluate() }
+  A.  For i = 1..m
+        If not FreezeFlag[i]
+          If (the mini-step size < S.G[i].h_euler)
+                S.EulerTube(i);  FreezeFlag[i] ← StageFreeze(i)
+          Else  S.Bisect(i)
+  B.  If NeedSplit()      Qout.push(S.Split())
+  C.  If CanTerminate()
+        For i = 1..m:  δ_i ← 2δ_i;  S.EulerTube(i)
+        Return Qout
 Return Qout
 ```
 
-**Why `Evaluate()` comes before Part B.**  Part A only changes `ℓ_i`; nothing
-moves until the scaffold is walked again.  And `NeedSplit()` in Part B reads
-`μ_max`, which has to be the refined value — otherwise Bisect would have no
-influence on the decision to split.
+| item | paper | what |
+|---|---|---|
+| `ELL_MAX = 3` | | the largest level of a stage; a stage that would be bisected beyond it is frozen |
+| `muMaxOf(S)` | [G4] | `μ_max`, the largest `μ^i[j]` |
+| `StageFreeze(S, i, ε₀)` | (5.4) | `e^{μ⁺_max T} δ_i m < ε₀/8` |
+| `NeedSplit(S, ε₀, n)` | (5.5) | `e^{μ_max T} wmax(E_0) > ε₀/(2√n)` |
+| `CanTerminate(flags, needSplit)` | (5.6) | all stages frozen and no split needed |
+| `walkStage(...)` | Subsection 5.1 | stage `i` computed again from the Lohner set at `t_{i−1}`: Lohner steps with dense output at the mini-step ends; the old boxes at the same times are intersected in; a refined stage gets a new full enclosure (2.2), `μ` and the tightening of Lemma 2.1 for every mini-step |
+| `EulerTube(eng, S, i)` | Subsection 5.2, Theorem 5.1 | on every mini-step, `(a)` the end-enclosure `Ball_{q_j}(r0 e^{μ j h1} + γ_j)`, `γ_j = M h1² Σ_{l<j} e^{μ l h1}`, and `(b)` the full enclosure `Box(Ball_{q_{j−1}}(r′), Ball_{q_j}(r′))`, `r′ = δ + max(r0 e^{μ(j−1)h1}, r0 e^{μ j h1})`, along the Euler polygon from the midpoint of `E^i[0]`; when `q_j` leaves `E^i[j]` (condition (2.7)) the tube restarts from the midpoint of `E^i[j]`.  Then `δ_i` is halved and `h^i_euler` updated ([G5]) |
+| `Split(S)` | Subsection 5.3 | halves `S.E[0]` along a longest side; `S` keeps one half, a clone of `S` gets the other and is returned |
+| `Refine(eng, S, ε₀, method, debug, Qout)` | Section 5 | the loop above; `method` 1 switches EulerTube off, `method` 2 leaves only Split.  The scaffolds split off are appended to `Qout` as they are made.  When `CanTerminate()` holds but `S` is still not `ε₀`-small, `S.E[0]` is split once more.  A scaffold whose `E[0]` was split is computed again from the new `E[0]` before Refine returns |
+| `endcover::PrecisionLimit` | | raised when a box has to be halved and none of its sides can be halved in double precision |
 
-**Progress guard.**  A pass that has neither split nor narrowed the scaffold
-forces a `Split`.  When `E₀` cannot be halved in double precision the loop
-ends.
+**Propagation.**  Stage `i` starts from `E_{i−1}`, so after a split every
+stage is computed again in the order `1..m` from the new `E_0`; otherwise
+only the stages that Part A refines.  Each walk continues the Lohner set
+stored at `t_{i−1}`.
 
 ---
 
 ### ⭐ Layer 4: the covering algorithm
 
----
-
 ## 📄 **endcover.h** — `EndCover_f(B0, H, ε₀) → C` (Subsection 3.3)
 
-**What it does.**  The global algorithm: a work queue of scaffolds.
-
 ```
-C  ← {}                            the ε₀-cover
-Q0 ← {Init(B0)}                    the scaffold queue
-While (Q0 ≠ {})
-    S ← Q0.pop()
-    Q0.push(S.Refine(ε₀))
-    While (S.t.back() < H)
-        S.Extend(H, ε₀)
-        Q0.push(S.Refine(ε₀))
-    C.push(S.E.back())
+C ← {};  Q0 ← {Init(B0)}
+While Q0 ≠ {}
+    S ← Q0.pop();  Q0.push(S.Refine(ε₀))
+    While S.T < H:  S.Extend(H, ε₀);  Q0.push(S.Refine(ε₀))
+    C.push(S.E[m])
 Return C
 ```
 
-### Types
+`EndCover(eng, B0, H, ε₀, method, debug)` returns `{cover, initBoxes}`; the
+queue is worked depth first.  When a stage cannot be added or computed again
+(StepA or StepB fails), the scaffolds that Refine had split off go into the
+queue, the initial box of the scaffold is halved, and both halves start
+again as new scaffolds; when it cannot be halved, `PrecisionLimit` stops
+the run.  `shareOf` gives the share of `B0` covered so far for the progress
+report.
 
-```cpp
-struct PrecisionLimit : std::runtime_error;   // see Exceptions below
+## 📄 **boundary.h** — Boundary mode and the 2-D convex hull
 
-struct EndCoverResult {
-    std::vector<IVector> cover;      // C
-    std::vector<IVector> initBoxes;  // S.E[0] of the scaffold behind each box of C
-};
-
-using ScaffoldRun = std::function<std::vector<IVector>(Scaffold&)>;
-```
-
-### Functions
-
-| function | description | in | out |
-|------|------|------|------|
-| `shareOf(B, B0)` | the share of `B0` that `B` makes up (for the progress report) | two IVector | double |
-| `EndCover(B0, G0, run, maxSplits=2e6, debuglevel=0)` | the main loop | — | EndCoverResult |
-
-### The `run` protocol
-
-`run(S)` is `runScaffold` (boundary.h): it brings the popped scaffold
-`S = Init(B)` to the horizon, refines it, and returns the initial boxes of
-the scaffolds that `Split` split off.  EndCover pushes a scaffold for each
-of them into `Q0` and `S.E.back()` into `C`; `S.E[0]` goes into
-`initBoxes`.  The initial boxes of the scaffolds whose end-enclosures form
-`C` partition `B0`.
-
-**Exceptions.**  When `run` throws, the scaffold could not be carried to the
-horizon.  Its initial box `B` is split in two by `halveLongestSide`, and both
-halves go back into `Q0` as new scaffolds `Init(B±)`.  When `B` cannot be
-halved in double precision, `endcover::PrecisionLimit` is thrown and `main`
-suggests a smaller `T`.
-
-**Progress.**  Every queued scaffold carries its depth, the number of splits
-between `B0` and its initial box.  With `debuglevel ≥ 1` each processed
-scaffold is reported on one line (depth, `wmax(B)`, `wmax(E_m)`, queue
-length, share of `B0` covered, outcome), and a summary line closes the run.
-
----
-
-## 📄 **boundary.h** — the scaffold driver and Boundary mode
-
-### `runScaffold` — the engine shared by both modes
-
-```cpp
-inline std::vector<IVector> runScaffold(Scaffold& S, IMap F,
-                                        double eps0, double delta, int degree, double H,
-                                        int method, int stepBtype, int tubedegree,
-                                        int debuglevel, int dim);
-```
-
-**The inner loop of EndCover:**
-
-```
-While (S.T < H)  S.Extend(H, ε₀)
-Q0.push(S.Refine(ε₀))
-```
-
-`Refine` reads the whole scaffold and refines **all** of its stages, so it is
-called once the scaffold has reached the horizon.  The initial boxes of the
-scaffolds it splits off are returned.
-
-**The carried doubleton.**  `runScaffold` owns one `SolutionChain`; `Extend`
-advances it one step per stage, and after `Split` / `Bisect` `Refine` walks it
-again from `E₀`.  From `E₀` to `E_m` there is only this one doubleton, and it is
-never re-enclosed on the way.
-
-**Finiteness check.**  Once the scaffold reaches H the endpoints of
-`S.E.back()` are checked for finiteness; if they are not finite an exception
-sends the box back to EndCover, which splits it.
-
-### Boundary mode (`mode = 1`)
-
-```cpp
-inline void BoundaryCover(CoverResult& Sdata, const IVector& B0,
-                          const MiniScaffold& G0, const endcover::ScaffoldRun& run,
-                          int debuglevel, bool verbose = true);
-```
-
-Covers only the **boundary** of `B0`: one `endcover::EndCover` run on each of
-its 2n faces (the four edges in 2D), in the order `x₁ = lo, x₁ = hi, x₂ = lo, …`.
-
-For a flow the image of the boundary bounds the image of the interior, so when
-`End(B0,H)` is simply connected the hull of the boundary cover is an enclosure
-of `End(B0,H)`.
-
-### 2D convex hull helpers (for plotting)
-
-| function | description |
-|------|------|
-| `struct Point2D { double x, y; }` | a point in the plane |
-| `cross2D(o, a, b)` | cross product |
-| `convexHull2D(pts)` | Andrew monotone chain |
-| `saveConvexHull2D(boxes, fname, verbose)` | takes the four corners of every box, computes the hull, writes it as a closed polygon |
+`BoundaryCover(...)` (`mode = 1`) runs EndCover on each of the `2n` faces of
+`B0`; the flow maps the boundary of `B0` onto the boundary of the end set, so
+the bounding box of this cover encloses `End(B0, H)`.  `convexHull2D` and
+`saveConvexHull2D` write `convex_hull.txt` for the plots.
 
 ---
 
 ### ⭐ Layer 5: the driver
 
----
-
 ## 📄 **EndCorelib.cpp** — command line and output
 
-### Command line
-
 ```
-./EndCorelib  output_mode mode method stepB tubedegree n
-           var_1 ... var_n  f_1 ... f_n
-           eps order T debug
-           lo_1 hi_1 ... lo_n hi_n
+./EndCorelib output_mode mode method stepB tubedegree n
+             var_1 .. var_n  f_1 .. f_n  eps order T debug  lo_1 hi_1 .. lo_n hi_n
 ```
 
-| argument | values |
-|------|------|
-| `output_mode` | 0 time / 1 +enclosure / 2 +counts / 3 +E0,E1 files / 4 +plot files |
-| `mode` | 0 = EndCover, 1 = Boundary |
-| `method` | 0 = tube, 1 = bisect, 2 = splitonly |
-| `stepB` | 0 = lohner, 1 = +logNorm, 2 = lohnerHO+logNorm, 3 = lohnerHO |
-| `tubedegree` | 0 or 1 = the Euler tube (no other degree is accepted) |
-| `eps` | the ε of eq. (1.3) |
-| `order` | the Taylor order k of StepB (the paper uses 20) |
-| `T` | the horizon H |
-| `debug` | progress reports on standard error: 0 silent, 1 one line per sub-box of B0, 2 + scaffold layouts and Refine passes, 3 + every stage and the containment checks |
+`main` reads the arguments (exit status 2 on an error), builds the vector
+field (`expand_expression`, then `ec::VectorField`) and the `Engine`, runs
+EndCover (`mode = 0`) or `BoundaryCover` (`mode = 1`), and prints the
+results by output level:
 
-**Exit status.**  0 success; 2 bad arguments or an unreadable right-hand
-side (reported as `Cannot read the right-hand side ...`); 3 the computation
-stopped (`[EndCover stopped]` / `[Boundary stopped]`, with the time reached),
-either because double precision is exhausted or because `maxSplits` was
-reached.
-
-### Internal functions
-
-| function | description | in | out |
-|------|------|------|------|
-| `modeName / methodName / stepBName` | enum value → readable name | int | `const char*` |
-| `saveBoxes(boxes, fname, verbose)` | writes a box file (scientific, 17 digits) | — | — |
-| `midRadString(B)` | `"(mid,...) +- (half,...)"`, the B1 column of Table 2 | IVector | string |
-| `appendLog(...)` | appends one tab-separated row to `out.txt` | — | — |
-| `initialMiniScaffold(delta, H)` | the mini-scaffold every `Init(B)` starts from (Subsection 3.3) | — | MiniScaffold |
-| `usage()` | prints the usage message | — | — |
-
-**Sentinels set by `initialMiniScaffold`:** `G.mu = {1000.0}`, `G.hTube = H`,
-`ℓ = 0`, `nTube = 1`.
-
-**`std::cout << std::unitbuf`** on the first line of main, so that output
-already produced is not left sitting in the buffer.
-
-### Output levels (progressive: level k also prints every lower level)
-
-| level | adds |
-|------|-----------|
+| level | prints / writes |
+|---|---|
 | 0 | `time(ms)=` |
-| 1 | `Hull(T)=`, `B1=(mid) +- (half-width)`, `wmax(B1)=`, and a header echoing the problem |
-| 2 | `#(C)=`, `#E0=`, `max_{B in C} wmax(B)` |
-| 3 | writes `E0.txt`, `E1.txt`, `convex_hull.txt` (2D) |
-| 4 | writes `E_0.txt`, `E_1.txt` (with snapshots at t = 0.1/0.4/0.7 and, in 2D, the corner trajectories) |
+| 1 | the header, `Hull(T=…)=`, `B1=(mid) +- (half-width)`, `wmax(B1)=` |
+| 2 | `#(C)=`, `#E0=`, the largest `wmax` among the boxes of `C` |
+| 3 | `E0.txt`, `E1.txt`, and in 2-D `convex_hull.txt` |
+| 4 | `E_0.txt`, `E_1.txt`: also the images of every sub-box at `t = 0.1, 0.4, 0.7` (`imageAt`) and, in 2-D, the trajectories of the corners of `B0` |
 
-| file | contents |
-|------|------|
-| `E0.txt` | the initial sub-boxes that were integrated, one per box of C |
-| `E1.txt` | the cover C at time H — **and nothing else** |
-| `convex_hull.txt` | the 2D convex hull of C, as a closed polygon |
-| `E_0.txt` / `E_1.txt` | the two above, plus the intermediate images and the 2D corner trajectories |
-| `out.txt` | a cumulative log, one row appended per run |
+Every run appends one row to `out.txt` (`appendLog`).  A computation that
+stops (double precision exhausted) ends with exit status 3.
 
 ---
 
 ### ⭐ Supporting directories
 
----
-
-## 📁 **src/repro/** — the tables and figures of the paper
-
-The scripts run from the top directory and write into `repro/out/`;
-`repro/table2_paper.txt` and `repro/competitors/README.md` sit next to it.
+## 📁 **src/repro/** — the tables and figures of the paper; the checks
 
 | script | description |
-|------|------|
-| `table2.sh` | regenerates the `Ours(ε)` rows of Table 2 (`make table2`) |
-| `table2_paper.txt` | Table 2 as printed, transcribed verbatim |
-| `figure1.sh` | the data behind Figure 1: the Eijgenraam ε-cover and the pendulum orbit |
-| `figure4.sh` | the data behind Figure 4: E0/E1 for the six examples |
-| `check.sh` | the self-test, 18 assertions (`make check`); `BASELINE=1` re-takes the baseline |
-| `verify_cover.sh` | integrates a grid of sample points of B0 separately with `EndCoretraj` and confirms that every image lies inside some box of C; runs all three `method` values |
-| `audit_cover.sh` | box-by-box check (`make audit`): every box of C must meet the images of the centre and corners of its own sub-box of B0 (`EndCoreaudit`) |
-| `competitors/capd_compare.cpp` | the reference integrator (`make capdref`); `repro/competitors/README.md` records how the other solvers were driven |
+|---|---|
+| `table2.sh` | the `Ours(ε)` rows of Table 2 (`make table2`) → `repro/out/table2.txt`, `.tex` |
+| `compare.py` | that run next to `repro/table2_paper.txt` (`make compare`) |
+| `figure1.sh` | the data of Figure 1: the Eijgenraam covers and the pendulum trajectories (`EndCoretraj`) |
+| `figure4.sh` | the data of Figure 4: `E0.txt`/`E1.txt` of the six cases |
+| `check.sh` | the self-test, 18 assertions (`make check`); `BASELINE=1` prints the current values |
+| `verify_cover.sh` | sample points of `B0`, each integrated separately with `EndCoretraj`; every image must lie in a box of `C` (`make verify`) |
+| `audit_cover.sh` | every box of `C` must meet the images of the centre and the corners of its own sub-box, computed with CAPD by `EndCoreaudit` (`make audit`) |
+| `competitors/capd_compare.cpp` | `capdref`, CAPD's `CnRect2Set` with `r = 3` (`make capdref`) |
 
 ## 📁 **src/tools/**
 
 | file | description |
-|------|------|
-| `trajectory.cpp` → `EndCoretraj` | validated trajectory printer (Figure 1, top row; also the independent reference for `verify_cover.sh`) |
-| `audit_cover.cpp` → `EndCoreaudit` | reads E0.txt/E1.txt and checks each box of the cover against the images of its own sub-box (`src/repro/audit_cover.sh`) |
-| `run.sh` | invokes EndCorelib from the Makefile; splits `var`/`ff` on commas here, so the shell never sees the parentheses in `x*(28-z)-y` |
-| `boxio.py` | box-file reader |
-| `plot_boxes.py` | Figure 4 style plots (two panels in 2D, three projections in 3D) |
-| `plot_eijgenraam.py` | Figure 1, bottom row |
-| `plot_pendulum.py` / `pendulum_ode45.m` | Figure 1, top row (Python RK45 / MATLAB ode45) |
+|---|---|
+| `trajectory.cpp` → `EndCoretraj` | validated trajectory printer: Lohner's method of `src/core/` from a box, enclosures on a time grid |
+| `audit_cover.cpp` → `EndCoreaudit` | the box-by-box check; built on CAPD (`capd_util.h`) |
+| `run.sh` | runs EndCorelib for the Makefile; splits `var`/`ff` on commas |
+| `boxio.py`, `plot_boxes.py`, `plot_eijgenraam.py`, `plot_pendulum.py`, `pendulum_ode45.m` | reading and drawing the box files |
+
+## 📁 **src/doc/** — the user guide
+
+`run_examples.sh` (the program output shown in the guide), `compare_options.sh`
+and `make_tables.py` (the tables of its Section 6), `make_figures.py` (its
+figures).
 
 ---
 
@@ -828,142 +345,78 @@ The scripts run from the top directory and write into `repro/out/`;
 ```
 command line / src/examples/*.mk
     ↓
-IMap F  ←  symparse.h (optional SymEngine expansion)
+symparse.h (optional SymEngine) → ec::VectorField (core/expr.h) → Engine (stepAB.h)
     ↓
-┌──────────────────────────────────────────────────────┐
-│ mode = 0: EndCover (endcover.h)                      │
-│   work queue Q0 of scaffolds, Init(B0) first         │
-│   for each S:                                        │
-│     ┌────────────────────────────────────────────┐   │
-│     │ runScaffold (boundary.h)                    │   │
-│     │   carries one doubleton (stepAB.h)          │   │
-│     │   While (S.T < H)                           │   │
-│     │     Extend (extend.h)                       │   │
-│     │       ├ StepA   (stepAB.h) ← step bound     │   │
-│     │       ├ StepB   (stepAB.h → Lohner form)    │   │
-│     │       └ h_euler (stepAB.h)                  │   │
-│     │   Refine (refine.h)                         │   │
-│     │       ├ Evaluate ← the same SolutionChain   │   │
-│     │       ├ Part A: Bisect(ℓ++) / EulerTube     │   │
-│     │       ├ Part B: NeedSplit → Split           │   │
-│     │       └ Part C: CanTerminate → wrap up      │   │
-│     └────────────────────────────────────────────┘   │
-│   returns the boxes split off → Init(box) into Q0    │
-│   C.push(S.E.back())                                 │
-└──────────────────────────────────────────────────────┘
+┌───────────────────────────────────────────────────────────────┐
+│ mode = 0: EndCover (endcover.h)                               │
+│   queue Q0 of scaffolds, Init(B0) first                       │
+│   for each S:                                                 │
+│     Refine (refine.h)                                         │
+│     While S.T < H                                             │
+│       Extend (extend.h)                                       │
+│         ├ StepA  (stepAB.h)          → h, F_{m+1}             │
+│         ├ StepB  (core/lohner.h)     ← continues S.D[m]       │
+│         └ tighten, logNorm, h_euler  (stepAB.h)               │
+│       Refine (refine.h)                                       │
+│         ├ Part A: Bisect / EulerTube, walkStage per stage     │
+│         ├ Part B: NeedSplit → Split (clone → Q0)              │
+│         └ Part C: CanTerminate → EulerTube on every stage     │
+│     C.push(S.E[m])                                            │
+└───────────────────────────────────────────────────────────────┘
     ↓
-CoverResult { E0, C, hull }
-    ↓
-output: time / Hull(T) / B1 / #(C) / E0.txt / E1.txt / ...
-```
-
-
-
-## 📋 Call graph
-
-### One EndCover run
-
-```
-main (EndCorelib.cpp)
-  └─ endcover::EndCover(B0, G0, run)
-       └─ run(S)                                      ← lambda in main
-            └─ runScaffold(S, ...)                     (boundary.h)
-                 ├─ SolutionChain (carried, anchored at E₀)   (stepAB.h)
-                 ├─ ExtendToHorizon(...)               (extend.h)
-                 │    └─ Extend(...)  once per stage
-                 │         ├─ StepA(f, E₀, H-t, ε)      (stepAB.h) ← step bound
-                 │         ├─ chain.step(h)             (stepAB.h) ← one StepB step
-                 │         ├─ StepAatStep(...)          (stepAB.h) ← certify at the actual Δt
-                 │         ├─ logNorm(computeJacobian(...)) (types.h)
-                 │         └─ computeHTube(...)         (stepAB.h)
-                 └─ Refine(...)                        (refine.h)
-                      ├─ Evaluate(...)            ← the same SolutionChain
-                      │    ├─ StepAatStep(...)      (stepAB.h, per mini-step)
-                      │    └─ logNormBallTighten()  (stepAB.h)
-                      ├─ EulerTube(i)             (Theorem 5.1, method 0)
-                      ├─ Bisect(i, levels)        (ℓ_i += levels, method 0/1)
-                      ├─ NeedSplit / StageFreeze / CanTerminate
-                      └─ Split(S, Qout), then Reevaluate(...)
+CoverResult { E0, C, hull }  →  time / Hull / B1 / #(C) / E0.txt / E1.txt / …
 ```
 
 ### Where each enclosure comes from
 
 ```
-E_i (stage endpoint)    ← the chain's hull at t_i ∩ F_i ∩ the previous E_i
-E^i[j] (mini-step)      ← the same chain's hull at t_j ∩ F^i[j]
-F_i (stage enclosure)   ← StepAatStep (eq. 2.2), certified at the Δt actually taken
-F^i[j]                  ← StepAatStep (per mini-step), then tightened by Thm 5.1(b)
-μ^i[j]                  ← logNorm(J_f(F^i[j]))
+E_i (stage end)       ← the Lohner set at t_i (hull) ∩ F_i, tightened by Lemma 2.1,
+                        ∩ the previous E_i
+E^i[j] (mini-step)    ← dense output of the same Lohner steps ∩ F^i[j] ∩ the old box,
+                        tightened by Lemma 2.1, and by Theorem 5.1(a) after EulerTube
+F_i (stage)           ← StepA, certified for the stage length actually taken
+F^i[j] (mini-step)    ← fullEnclosure (2.2), then Theorem 5.1(b) after EulerTube
+μ^i[j]                ← logNorm(J_f(F^i[j]))
 ```
 
 ---
 
 ## 📌 Conventions
 
-1. **Time is absolute.**  The argument of `SolutionChain::marchTo(t)` is an
-   absolute time and must not decrease; after `restart(E₀)` time starts at 0
-   again.
-2. **`mu[0]` is the sentinel 1000**, not a real logNorm bound.  Every loop
-   starts at index 1.
-3. **Every ball radius is `euclideanRadius`**, not `wmax/2` (Lemma 2.1 is in
-   the Euclidean norm).
-4. **`IntersectB` returns `B1[i]` on an empty coordinate** — both arguments
-   enclose the same solution set, so an empty intersection can only come from
-   rounding.
-5. **One set of names.**  Every quantity in the code carries the paper's
-   notation; there are no compatibility aliases.
-6. **`-frounding-math` is required**; the directed roundings every interval
-   bound depends on rely on it, and both build systems pass it.
-7. **How `#(C)` is counted.**  One box per scaffold that reached the
-   horizon ε₀-small; their initial boxes partition `B0`.  `output_mode ≥ 2`
-   also prints `max_{B in C} wmax(B)`.
-
----
-
-## 🎯 Suggested reading order
-
-**To understand the algorithm:**
-1. `types.h` — box utilities, the `Scaffold` and `MiniScaffold` structs
-2. `stepAB.h` — StepA / StepB / `h_euler` (Section 4 and eq. 2.6)
-3. `stepAB.h::SolutionChain` — how a chain of mini-quads is evaluated (Subsection 5.1)
-4. `extend.h` — how a stage comes into being
-5. `refine.h` — the main algorithm (all of Section 5)
-6. `endcover.h` + `boundary.h` — the queue of scaffolds and the driver
-
-**To just build and run:**
-`README.md` §2 to build → `make check` → `make table2` → compare with
-`repro/table2_paper.txt`
-
-**For the numerics:**
-1. `types.h::euclideanRadius` (the norm of Lemma 2.1)
-2. `stepAB.h::StepAatStep` (the admissibility test of eq. 2.2)
-3. `refine.h::EulerTube` (Theorem 5.1 and condition 2.7)
-4. `src/repro/verify_cover.sh` (the sample-point check)
+1. **Indices follow the paper.**  `S.t`, `S.E`, `S.F`, `S.G`, `S.D` run over
+   `0..m`; `F[0]` and `G[0]` are unused.  In a mini-scaffold `E` runs over
+   `0..2^ℓ` and `F`, `mu` over `1..2^ℓ`.
+2. **Time.**  Stage ends are doubles; every length and every dense-output
+   time is enclosed with `timeDiff`, so no rounding of `t` is lost.
+3. **Rounding.**  Every bound is moved outward after the operation; the code
+   must be compiled without `-ffast-math` and with `-ffp-contract=off`, which
+   the Makefile and CMakeLists.txt pass.
+4. **Intersections.**  Boxes that enclose the same solutions are intersected;
+   `ec::intersect` keeps the first argument if the intersection is empty.
+5. **`#(C)`.**  One box per scaffold that reached the horizon `ε₀`-small;
+   their initial boxes tile `B0`.
 
 ---
 
 ## 🔤 Notation (paper ↔ code)
 
 | paper | code |
-|------|------|
-| `B`, `B₀` | `IVector` |
-| `w(B)`, `wmax(B)`, `m(B)` | `width`, `wmax(B)`, `midpoint(B)` |
-| `Box(S)` | `hullBox(A,B)` |
-| `μ(A) = μ₂(A)` | `logNorm(J, n)` |
-| `S = (t, E, F, G)` | `struct Scaffold { t, E, F, G }`, `S.m()`, `S.T()` |
-| `G[i] = ((ℓ_i, E^i, F^i), μ^i, (δ_i, h^i_euler))` | `struct MiniScaffold { ell, E, F, mu, delta, hTube, nTube }` |
-| `StepA(E₀,H,δ)`, `StepB(E₀,h,F₁)` | `StepA(...)`, `StepB(...)` |
-| `S.Extend(H,ε₀)`, `S.Refine(ε₀)` | `Extend(...)`, `Refine(...)` |
-| `Init(B)` | `Init(B, G0)` |
-| `S.Bisect(i)`, `S.EulerTube(i)`, `S.Split()` | `Bisect`, `EulerTube`, `Split(S, Qout)` |
-| `StageFreeze(i)` — eq. (5.4) | `StageFreeze(S, i, eps0)` |
-| `NeedSplit()` — eq. (5.5) | `NeedSplit(S, eps0, n)` |
-| `CanTerminate()` — eq. (5.6) | `CanTerminate(freezeFlag, needSplit)` |
-| `N^tube(S)`, `μ_max` | `nTubeOf(S)`, `muMaxOf(S)` |
-| admissibility test — eq. (2.2) | `StepAatStep(...)` |
-| `h_euler(H,M,μ,δ)` — eq. (2.6) | `hEuler(H,M,mu,delta)` |
-| the mini-quad chain `E_{i-1} → ... → E_i` | one `SolutionChain`, walked by `Extend` / `Evaluate` |
-| `EndCover_f(B₀,H,ε₀) → C` | `endcover::EndCover(...)` |
+|---|---|
+| `B`, `B₀` | `IVec` |
+| `wmax(B)`, `m(B)`, `Box(S)` | `ec::wmax(B)`, `ec::midVec(B)`, `ec::hull(A, B)` |
+| `μ(A) = μ₂(A)` | `ec::logNormBound(A)`, `Engine::logNorm(B)` |
+| `f^[i](E)` | `TaylorSeries::coef(v, i)` after `compute(E, …)` |
+| `S = (t, E, F, G)` | `struct Scaffold { t, E, F, G, D }`, `S.m()`, `S.T()` |
+| `G[i] = ((ℓ_i, E^i, F^i), μ^i, (δ_i, h^i_euler))` | `struct MiniScaffold { ell, E, F, mu, delta, hEuler }` |
+| `StepA(E₀, H, δ)` | `Engine::stepA` |
+| `StepB(E₀, h, F₁)` | `stepB` (Lohner's method) + `Engine::tighten` |
+| `S.Extend(H, ε₀)`, `S.Refine(ε₀)` | `Extend(…)`, `Refine(…)` |
+| `Init(B)` | `Init(B)` |
+| `S.Bisect(i)`, `S.EulerTube(i)`, `S.Split()` | `++G.ell` + `walkStage`, `EulerTube`, `Split` |
+| `StageFreeze(i)` (5.4), `NeedSplit()` (5.5), `CanTerminate()` (5.6) | `StageFreeze`, `NeedSplit`, `CanTerminate` |
+| admissibility test (2.2) | `Engine::admissible`, `Engine::fullEnclosure` |
+| `h_euler(H, M, μ, δ)` (2.6) | `hEuler(H, M, mu, delta)` |
+| `EndCover_f(B₀, H, ε₀) → C` | `endcover::EndCover(…)` |
 | `ε₀` | `eps0` (`eps` on the command line) |
 | `C`, `B₁ = Box(C)` | `CoverResult::C`, `CoverResult::hull` |
 
@@ -971,51 +424,14 @@ F^i[j]                  ← StepAatStep (per mini-step), then tightened by Thm 5
 
 ## 📝 The options
 
-### The three Refine strategies
-
-`method` and `stepB` are **orthogonal**: `stepB` chooses how **one step** is
-enclosed (all four variants are Lohner's method), `method` chooses **which
-operators Refine uses** to refine the scaffold once those steps exist.
-
-| method | name | contents |
-|--------|------|------|
-| 0 | `tube` | Bisect + EulerTube + Split + (5.4)–(5.6); the Refine written out in Section 5, **the default** |
-| 1 | `bisect` | the same with EulerTube switched off |
-| 2 | `splitonly` | Split alone: the stages stay the steps Lohner's method took and are not subdivided, so the accuracy comes from splitting E₀ |
-
-### The four StepB representations
-
-| stepB | representation |
-|-------|------|
-| 0 | Lohner's method (doubleton + QR preconditioning), **the default** |
-| 1 | the same, plus the ball of Lemma 2.1 |
-| 2 | Lohner's method with a higher-order a-priori enclosure, plus the ball |
-| 3 | as 2, without the ball |
-
-### The tube threshold `tubedegree`
-
-| tubedegree | meaning |
-|------------|------|
-| 0 or 1 | the Euler tube of Section 5.2 with the threshold `h_euler` of (2.6) |
-
-Other degrees are rejected: `EulerTube` follows the Euler polygon (2.5), and a
-degree-p threshold is valid only for a degree-p Taylor polygon.
-
-### The rest
-
-| argument | meaning |
-|------|------|
-| `eps` | the error bound ε of the cover |
-| `order` | the Taylor order k of StepB (the paper uses 20) |
-| `T` | the horizon H |
-| `mode` | 0 = EndCover, 1 = Boundary |
-| `output_mode` | 0..4, see the output levels above |
+| argument | values |
+|---|---|
+| `method` | `0` `tube`: Bisect + EulerTube + Split, Refine as in Section 5 (the default) · `1` `bisect`: EulerTube switched off · `2` `splitonly`: Split alone |
+| `stepB` | `0`: Lohner's method, the StepB of Subsection 4.2 (the only value) |
+| `tubedegree` | `0` or `1`: the Euler tube of Section 5.2 with the threshold (2.6) |
+| `order` | the Taylor order `k` of StepA and StepB (the paper uses 20) |
+| `eps`, `T` | `ε` and the horizon `H` |
+| `mode` | `0` EndCover, `1` Boundary |
+| `output_mode`, `debug` | see the tables above |
 
 Everything runs in IEEE double precision.
-
----
-
-**Covers:** every header of EndCorelib, the driver, and the `src/repro/` and
-`src/tools/` directories.
-**Size:** 7 headers, the driver, and the scripts and tools.
-**Self-test:** `make check` and `make verify` both pass.

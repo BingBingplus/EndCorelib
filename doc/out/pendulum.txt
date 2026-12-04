@@ -2,8 +2,8 @@ $ make run EG=src/examples/dampedPendulum.mk
 EndCorelib  mode=EndCover  method=tube  stepB=lohner  tubedegree=1  order=20  n=2
          f  = (y, -0.2*y-sin(x))
          B0 = {[0.9, 1.1],[-0.1, 0.1]}   H=10   eps=0.1
-time(ms)=1989
-Hull(T=10.000000)={[-0.427619, -0.304650],[0.016225, 0.139323]}
-B1=(-0.366134, 0.077774) +- (0.061484, 0.061549)
-wmax(B1)=0.123098
-#(C)=4  #E0=4  max_{B in C} wmax(B)=0.092940
+time(ms)=181
+Hull(T=10.000000)={[-0.403961, -0.307892],[0.027407, 0.132502]}
+B1=(-0.355926, 0.079954) +- (0.048035, 0.052548)
+wmax(B1)=0.105095
+#(C)=32  #E0=32  max_{B in C} wmax(B)=0.028093

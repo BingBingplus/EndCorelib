@@ -2,11 +2,11 @@ $ make run EG=src/examples/fig1Eijgenraam.mk
 EndCorelib  mode=EndCover  method=tube  stepB=lohner  tubedegree=1  order=20  n=2
          f  = (0, x^2)
          B0 = {[-1, 1],[0, 0]}   H=1   eps=0.1
-time(ms)=172
+time(ms)=5
 Hull(T=1.000000)={[-1.000000, 1.000000],[-0.000000, 1.000000]}
 B1=(0.000000, 0.500000) +- (1.000000, 0.500000)
 wmax(B1)=2.000000
-#(C)=40  #E0=40  max_{B in C} wmax(B)=0.092773
-written -> E0.txt (40 boxes)
-written -> E1.txt (40 boxes)
-convex hull -> convex_hull.txt (30 pts)
+#(C)=56  #E0=56  max_{B in C} wmax(B)=0.092773
+written -> E0.txt (56 boxes)
+written -> E1.txt (56 boxes)
+convex hull -> convex_hull.txt (28 pts)

@@ -69,8 +69,7 @@ ex  audit          'make audit'
 if [ "${LONG:-0}" = "1" ]; then
   echo "long examples"
   ex2 lorenz_T5        'make run EG=src/examples/eg5Lorenz.mk T=5 debug=1'
-  ex2 lorenz_T5_stepB3 'make run EG=src/examples/eg5Lorenz.mk T=5 stepB=3 debug=1'
-  ex2 lorenz_T100      'make run EG=src/examples/eg5Lorenz.mk T=100 stepB=3 debug=1'
+  ex2 lorenz_T100      'make run EG=src/examples/eg5Lorenz.mk T=100 debug=1'
 fi
 
 echo "figures:  python3 src/doc/make_figures.py"
